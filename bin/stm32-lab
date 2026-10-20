@@ -1,0 +1,5 @@
+#!/bin/sh
+# Start the host menu using the active Python environment.
+set -eu
+project_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+exec python3 "$project_root/host/scenario_menu.py" "$@"

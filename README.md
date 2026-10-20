@@ -11,7 +11,7 @@ This import does not yet add MTC support to wolfSSL.
 | `firmware/wolfSSL_TLS13/` | STM32CubeIDE project, HAL/CMSIS, configuration, cryptographic tests, and classical/hybrid TLS clients |
 | `third_party/wolfssl/` | wolfSSL submodule pinned to the baseline commit |
 | `host/` | UART bridge v3, Python servers, generators, and public fixtures |
-| `docker/` | Scope of the future reproducible environment; no STM32 image yet |
+| `docker/` | Prepared Dockerfile, manual-attempt runner, and operator instructions; not yet executed |
 | `docs/` | Provenance, validation limits, and import manifest |
 
 ## Clone the repository
@@ -47,6 +47,25 @@ needs review before it is used for these applications.
 
 This copy has not been built, imported into CubeIDE, flashed, or tested on the
 board. Verification of this delivery covers static checks and integrity.
+
+## Interactive scenario menu
+
+After preparing the Docker image, use the active Python environment containing
+pyserial and run:
+
+```sh
+./bin/stm32-lab
+```
+
+The launcher waits for the ST-LINK VCP, starts the bridge, and then presents the
+scenario menu with the required client settings. It prepares run variables and
+ELF hashes automatically. Enter selects Release when exactly one Release build
+exists; other builds remain selectable.
+Firmware builds, flashing, and resets remain manual. Each attempt requires a
+new reset after the server becomes ready and an explicit menu confirmation.
+See [the Docker guide](docker/README.md#interactive-host-menu) for the full flow,
+logs, and manual checks. The latest host coordination changes require operator
+runtime validation; no image rebuild is needed for these host-only changes.
 
 ## Laboratory on the Mac
 
@@ -89,7 +108,9 @@ These commands apply to the classical X.509 case and require selecting its
 firmware mode. The Python verification server fixes P-256 and cannot serve the
 default hybrid mode. The hybrid case requires OpenSSL with support for
 `SecP256r1MLKEM768`, `s_server -rev`, and the client's parameters; parameterized
-packaging is deferred to the next increment.
+packaging is prepared in [docker/README.md](docker/README.md), including the
+classical cases, hybrid positive case, repetitions, and future MTC server
+arguments. These Docker files have not been built or tested.
 
 `generate_certs.py` and `generate_verification_fixtures.py` remain explicit
 tools: they were not run during the import and reject existing directories.

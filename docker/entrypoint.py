@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Serve manually triggered STM32 connections and preserve per-attempt evidence.
+
+Server exit codes are never interpreted as STM32 acceptance verdicts.
+This runner does not reset the board or acquire timing or energy samples.
+"""
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import ssl
+import subprocess
+import sys
+import threading
+
+OPENSSL = Path('/opt/mtc/openssl.sh')
+X509_SERVER = Path('/opt/stm32-lab/host/tls_verification_server.py')
+GROUPS = ('P-256', 'SecP256r1MLKEM768')
+SCENARIOS = ('valid', 'wrong-ca', 'wrong-name', 'expired', 'future')
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def write_json(path, value):
+    with path.open('x', encoding='utf-8') as stream:
+        json.dump(value, stream, indent=2)
+        stream.write('\n')
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fixture_path(parser, root, value):
+    candidate = Path(value)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    candidate = candidate.resolve()
+    if root not in candidate.parents or not candidate.is_file():
+        parser.error('Credential files must exist inside --fixtures')
+    return candidate
+
+
+def stop_process(process):
+    if process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--case', choices=('x509', 'mtc-standalone', 'mtc-landmark'), required=True)
+    parser.add_argument('--group', choices=GROUPS, required=True)
+    parser.add_argument('--scenario', choices=SCENARIOS, default='valid')
+    parser.add_argument('--repetitions', type=int, default=1)
+    parser.add_argument('--run-id', required=True)
+    parser.add_argument('--firmware-id', required=True,
+                        help='operator-supplied firmware identity, not proof of flashed bytes')
+    parser.add_argument('--fixtures', type=Path, default=Path('/fixtures'))
+    parser.add_argument('--results', type=Path, default=Path('/results'))
+    parser.add_argument('--attempt-timeout', type=float, default=300,
+                        help='includes waiting for a manual board reset and TCP connection')
+    parser.add_argument('--connection-timeout', type=float, default=120)
+    parser.add_argument('--mtc-cert', help='certificate path relative to --fixtures')
+    parser.add_argument('--mtc-key', help='laboratory key path relative to --fixtures')
+    parser.add_argument('--mtc-id', help='selected server credential ID from the MTC fixture')
+    args = parser.parse_args()
+    if args.repetitions < 1:
+        parser.error('--repetitions must be positive')
+    if args.attempt_timeout <= 0 or args.connection_timeout <= 0:
+        parser.error('timeouts must be positive')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', args.run_id):
+        parser.error('--run-id must be a simple name of at most 128 characters')
+    if not OPENSSL.is_file():
+        parser.error('The base image must provide /opt/mtc/openssl.sh')
+    fixtures = args.fixtures.resolve()
+    if args.case == 'x509':
+        if any((args.mtc_cert, args.mtc_key, args.mtc_id)):
+            parser.error('MTC arguments cannot be used with X.509')
+        certificate = fixture_path(parser, fixtures, f'verification_certs/{args.scenario}.pem')
+        key = fixture_path(parser, fixtures, 'verification_certs/server-key.pem')
+        fixture_manifest = fixture_path(parser, fixtures, 'verification_certs/manifest.json')
+        manifest = json.loads(fixture_manifest.read_text())
+        fixture_info = manifest['cases'][args.scenario]
+        der = ssl.PEM_cert_to_DER_cert(certificate.read_text())
+        if hashlib.sha256(der).hexdigest() != fixture_info['certificate_sha256']:
+            parser.error('Certificate DER hash does not match the fixture manifest')
+    else:
+        if args.scenario != 'valid':
+            parser.error('MTC negative scenarios need their own future fixtures and client checks')
+        if not all((args.mtc_cert, args.mtc_key, args.mtc_id)):
+            parser.error('MTC requires --mtc-cert, --mtc-key and --mtc-id')
+        if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)+', args.mtc_id):
+            parser.error('--mtc-id must be the dotted identifier from the fixture')
+        certificate = fixture_path(parser, fixtures, args.mtc_cert)
+        key = fixture_path(parser, fixtures, args.mtc_key)
+        fixture_manifest = None
+        fixture_info = None
+
+    args.results.mkdir(parents=True, exist_ok=True)
+    results = args.results / args.run_id
+    results.mkdir(exist_ok=False)
+    version = subprocess.run([str(OPENSSL), 'version', '-a'], text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
+    (results / 'openssl-version.txt').write_text(version.stdout)
+    config = {
+        'started_utc': utc_now(), 'run_id': args.run_id,
+        'case': args.case, 'requested_group': args.group,
+        'credential_scenario': args.scenario, 'repetitions': args.repetitions,
+        'firmware_id_operator_supplied': args.firmware_id,
+        'source_commit': os.environ.get('LAB_SOURCE_COMMIT'),
+        'source_state': os.environ.get('LAB_SOURCE_STATE'),
+        'declared_base_image': os.environ.get('LAB_BASE_IMAGE'),
+        'image_id_operator_supplied': os.environ.get('LAB_IMAGE_ID'),
+        'python_version': sys.version, 'python_ssl_version': ssl.OPENSSL_VERSION,
+        'server_backend': 'python-ssl' if args.case == 'x509' and args.group == 'P-256' else 'patched-openssl',
+        'certificate_path': str(certificate), 'certificate_sha256_pem': sha256(certificate),
+        'fixture_manifest_sha256': sha256(fixture_manifest) if fixture_manifest else None,
+        'fixture_info': fixture_info, 'mtc_selected_id': args.mtc_id,
+        'runner_sha256': sha256(Path(__file__)), 'x509_server_sha256': sha256(X509_SERVER),
+        'attempt_timeout_s': args.attempt_timeout,
+        'connection_timeout_s': args.connection_timeout,
+        'negotiated_group': None, 'client_verdict': None,
+        'stm32_compute_time_ns': None, 'stm32_energy_j': None,
+        'evidence_scope': 'server execution only; firmware verdict and external acquisition required',
+    }
+    write_json(results / 'configuration.json', config)
+    interrupted = threading.Event()
+    active = [None]
+
+    def interrupt(signum, frame):
+        interrupted.set()
+        if active[0] is not None:
+            try:
+                os.killpg(active[0].pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGINT, interrupt)
+    attempts = []
+    for number in range(1, args.repetitions + 1):
+        if interrupted.is_set():
+            break
+        attempt = results / f'attempt-{number:04d}'
+        attempt.mkdir()
+        if args.case == 'x509' and args.group == 'P-256':
+            command = [sys.executable, str(X509_SERVER), '--bind', '0.0.0.0',
+                       '--port', '4443', '--case', args.scenario,
+                       '--fixtures', str(fixtures / 'verification_certs'),
+                       '--timeout', str(args.connection_timeout), '--max-connections', '1',
+                       '--log', str(attempt / 'server.jsonl')]
+        else:
+            command = [str(OPENSSL), 's_server', '-accept', '4443', '-tls1_3',
+                       '-groups', args.group, '-ciphersuites', 'TLS_AES_128_GCM_SHA256',
+                       '-cert', str(certificate), '-key', str(key),
+                       '-num_tickets', '0', '-state', '-rev', '-naccept', '1']
+            if args.case != 'x509':
+                command += ['-mtc_id', args.mtc_id]
+        record = {'attempt': number, 'started_utc': utc_now(), 'command': command,
+                  'timed_out': False, 'interrupted': False, 'server_exit_code': None,
+                  'client_verdict': None, 'negotiated_group': None}
+        print(f'ATTEMPT {number}/{args.repetitions}: wait for the listening message, '
+              'then reset the board manually.', flush=True)
+        with (attempt / 'server.log').open('x') as log:
+            try:
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                           text=True, errors='replace', start_new_session=True)
+                active[0] = process
+
+                def copy_output(stream):
+                    for line in stream:
+                        log.write(line)
+                        log.flush()
+                        print(line, end='', flush=True)
+
+                reader = threading.Thread(target=copy_output, args=(process.stdout,), daemon=True)
+                reader.start()
+                try:
+                    process.wait(timeout=args.attempt_timeout)
+                except subprocess.TimeoutExpired:
+                    record['timed_out'] = True
+                finally:
+                    stop_process(process)
+                    reader.join()
+                    process.stdout.close()
+                    record['server_exit_code'] = process.returncode
+                    active[0] = None
+            except OSError as exc:
+                record['launch_error'] = str(exc)
+        record['interrupted'] = interrupted.is_set()
+        record['finished_utc'] = utc_now()
+        write_json(attempt / 'execution.json', record)
+        attempts.append(record)
+        print(f'ATTEMPT {number} recorded. Server status is not a client PASS.', flush=True)
+    write_json(results / 'summary.json', {
+        'finished_utc': utc_now(), 'requested_repetitions': args.repetitions,
+        'recorded_attempts': len(attempts), 'interrupted': interrupted.is_set(),
+        'attempts': attempts, 'client_verdict': None, 'stm32_energy_j': None,
+    })
+    if interrupted.is_set():
+        return 130
+    return 1 if any(a['timed_out'] or a.get('launch_error') or a['server_exit_code'] != 0
+                    for a in attempts) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

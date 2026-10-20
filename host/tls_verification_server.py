@@ -18,10 +18,14 @@ def main():
     ap.add_argument('--fixtures', type=Path,
                     default=Path(__file__).resolve().parent / 'verification_certs')
     ap.add_argument('--port', type=int, default=4443)
+    ap.add_argument('--bind', default='127.0.0.1')
     ap.add_argument('--timeout', type=float, default=300)
+    ap.add_argument('--max-connections', type=int, default=0,
+                    help='stop after this many connections; 0 means unlimited')
     ap.add_argument('--log', type=Path, help='optional append-only JSONL evidence file')
     args = ap.parse_args()
     if args.timeout <= 0: ap.error('--timeout must be positive')
+    if args.max_connections < 0: ap.error('--max-connections must not be negative')
     if not ssl.HAS_TLSv1_3: ap.error('Python/OpenSSL must support TLS 1.3')
     manifest = json.loads((args.fixtures / 'manifest.json').read_text())
     info = manifest['cases'][args.case]
@@ -32,12 +36,12 @@ def main():
     ctx.num_tickets = 0
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(('127.0.0.1', args.port))
+        listener.bind((args.bind, args.port))
         listener.listen(5)
         print(f'CASE={args.case}; certificate SHA256={info["certificate_sha256"]}', flush=True)
-        print(f'LISTENING 127.0.0.1:{args.port}. Match firmware tls_verify_case.', flush=True)
+        print(f'LISTENING {args.bind}:{args.port}. Match firmware tls_verify_case.', flush=True)
         number = 0
-        while True:
+        while args.max_connections == 0 or number < args.max_connections:
             raw, address = listener.accept()
             number += 1
             record = {'time_utc': datetime.now(timezone.utc).isoformat(), 'connection': number,

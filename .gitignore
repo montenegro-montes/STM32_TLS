@@ -4,6 +4,7 @@
 *.py[cod]
 /.metadata/
 /artifacts/
+/docker/artifacts/
 /results/
 /backups/
 .env
