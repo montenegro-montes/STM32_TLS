@@ -1,68 +1,67 @@
 # STM32_TLS
 
-Cliente wolfSSL para NUCLEO-L4R5ZI-P con transporte TLS sobre LPUART1/ST-LINK VCP.
-Referencia inicial para incorporar gradualmente autenticación MTC standalone y
-landmark. Esta importación todavía no incorpora MTC en wolfSSL.
+wolfSSL client for NUCLEO-L4R5ZI-P, carrying TLS over LPUART1/ST-LINK VCP.
+Initial baseline for gradually adding standalone and landmark MTC authentication.
+This import does not yet add MTC support to wolfSSL.
 
-## Contenido
+## Contents
 
-| Ruta | Contenido |
+| Path | Contents |
 | --- | --- |
-| `firmware/wolfSSL_TLS13/` | Proyecto STM32CubeIDE, HAL/CMSIS, configuración, pruebas criptográficas y clientes TLS clásico/híbrido |
-| `third_party/wolfssl/` | Submódulo wolfSSL fijado al commit de referencia |
-| `host/` | Puente UART v3, servidores Python, generadores y fixtures públicos |
-| `docker/` | Alcance del futuro entorno reproducible; aún no hay imagen STM32 |
-| `docs/` | Procedencia, límites de validación y manifiesto de importación |
+| `firmware/wolfSSL_TLS13/` | STM32CubeIDE project, HAL/CMSIS, configuration, cryptographic tests, and classical/hybrid TLS clients |
+| `third_party/wolfssl/` | wolfSSL submodule pinned to the baseline commit |
+| `host/` | UART bridge v3, Python servers, generators, and public fixtures |
+| `docker/` | Scope of the future reproducible environment; no STM32 image yet |
+| `docs/` | Provenance, validation limits, and import manifest |
 
-## Obtener la copia
+## Clone the repository
 
 ```sh
 git clone --recurse-submodules https://github.com/montenegro-montes/STM32_TLS.git
 cd STM32_TLS
 ```
 
-Si se clonó sin submódulos:
+If cloned without submodules:
 
 ```sh
 git submodule update --init --recursive
 ```
 
-wolfSSL 5.9.4 está fijado a `af7c4e356a82c6074a4446ff6513596b557ecdc1`.
-No usar `git submodule update --remote` para reproducir esta referencia.
+wolfSSL 5.9.4 is pinned to `af7c4e356a82c6074a4446ff6513596b557ecdc1`.
+Do not use `git submodule update --remote` to reproduce this baseline.
 
-## Proyecto STM32CubeIDE
+## STM32CubeIDE project
 
-Importar `firmware/wolfSSL_TLS13` como proyecto existente y conservar esta
-disposición de carpetas. Los 26 enlaces de `wolfcrypt_port` apuntan mediante
-rutas relativas al submódulo. Las rutas de wolfSSL en CubeIDE se expresan
-respecto a `${ProjDirPath}`; el enlace Eclipse adicional de SHA-256 también
-queda referido a la copia del repositorio.
+Import `firmware/wolfSSL_TLS13` as an existing project and preserve this directory
+layout. The 26 links in `wolfcrypt_port` use relative paths to the submodule.
+The wolfSSL paths in CubeIDE are relative to `${ProjDirPath}`; the additional
+Eclipse SHA-256 link also points to the repository copy.
 
-El proyecto conserva `WOLFSSL_USER_SETTINGS` y `Core/Inc/user_settings.h`.
-`Core/Src/main.c` mantiene `LAB_RUN_TLS13=3`: cliente híbrido
-`SecP256r1MLKEM768`, AES-128-GCM, autenticación ECDSA/X.509, nombre y fechas.
-Los modos 2, 1 y 0 conservan los casos X.509, cliente clásico y pruebas
-criptográficas. La configuración Release conserva las rutas de aplicación;
-Debug tiene menos rutas de inclusión en la referencia original y necesita
-revisión antes de usarse para esas aplicaciones.
+The project retains `WOLFSSL_USER_SETTINGS` and `Core/Inc/user_settings.h`.
+`Core/Src/main.c` keeps `LAB_RUN_TLS13=3`: the hybrid client using
+`SecP256r1MLKEM768`, AES-128-GCM, ECDSA/X.509 authentication, hostname checks,
+and validity checks. Modes 2, 1, and 0 retain the X.509 cases, classical client,
+and cryptographic tests. The Release configuration retains the application
+include paths; Debug has fewer include paths in the original baseline and
+needs review before it is used for these applications.
 
-Esta copia no ha sido compilada, importada en CubeIDE, flasheada ni probada en
-la placa. La verificación de esta entrega es estática y de integridad.
+This copy has not been built, imported into CubeIDE, flashed, or tested on the
+board. Verification of this delivery covers static checks and integrity.
 
-## Laboratorio en el Mac
+## Laboratory on the Mac
 
-El puente se ejecuta en el host; el VCP no se expone directamente al contenedor:
+The bridge runs on the host; the VCP is not exposed directly to the container:
 
 ```text
-STM32 ↔ ST-LINK VCP ↔ host/uart_tcp_bridge.py ↔ TCP ↔ servidor TLS
+STM32 ↔ ST-LINK VCP ↔ host/uart_tcp_bridge.py ↔ TCP ↔ TLS server
 ```
 
-El valor predeterminado preservado es `/dev/cu.usbmodem103`, 115200 baudios,
-TCP `127.0.0.1:4443` y nombre TLS `stm32-lab.local`. Confirmar el puerto real.
-La placa recibe hora de laboratorio del Mac; el protocolo actual no autentica
-ese servicio de tiempo y no sustituye una solución de tiempo de producción.
+The preserved defaults are `/dev/cu.usbmodem103`, 115200 baud, TCP
+`127.0.0.1:4443`, and TLS hostname `stm32-lab.local`. Confirm the actual port.
+The board receives laboratory time from the Mac; the current protocol does not
+authenticate that time service and does not replace a production time solution.
 
-Dependencias Python registradas, sin instalación automática:
+Recorded Python dependencies, with no automatic installation:
 
 ```sh
 python3 -m venv .venv
@@ -70,51 +69,52 @@ source .venv/bin/activate
 python3 -m pip install -r host/requirements.txt
 ```
 
-Los certificados públicos originales se conservan para trazabilidad. Las claves
-de CA/servidor no se incluyen en Git. Para ejecutar los casos originales se
-necesitan las claves correspondientes de la copia local privada: colocarlas
-localmente en `host/certs/ca-key.pem`, `host/certs/server-key.pem` y
-`host/verification_certs/server-key.pem`, conservando su separación y permisos.
-No sustituir claves o CA ni regenerar los fixtures para hacer pasar una prueba.
+The original public certificates are preserved for traceability. CA/server
+private keys are not included in Git. Running the original cases requires the
+matching keys from the private local backup: place them locally at
+`host/certs/ca-key.pem`, `host/certs/server-key.pem`, and
+`host/verification_certs/server-key.pem`, preserving their separation and
+permissions. Do not replace keys or the CA, or regenerate fixtures, to make a
+test pass.
 
-Con esas claves y el firmware/caso correspondientes, los comandos originales
-pueden lanzarse desde la raíz, en terminales separadas:
+With those keys and the matching firmware/case, the original commands can be
+run from the repository root in separate terminals:
 
 ```sh
 python3 host/tls_verification_server.py --case valid
 python3 host/uart_tcp_bridge.py --port /dev/cu.usbmodem103
 ```
 
-Estos comandos corresponden al caso X.509 clásico y requieren seleccionar su
-modo en el firmware. El servidor Python de verificación fija P-256 y no sirve
-como servidor del modo híbrido predeterminado. El híbrido requiere un OpenSSL
-que soporte `SecP256r1MLKEM768`, `s_server -rev` y los parámetros del cliente;
-su empaquetado parametrizable queda para el siguiente incremento.
+These commands apply to the classical X.509 case and require selecting its
+firmware mode. The Python verification server fixes P-256 and cannot serve the
+default hybrid mode. The hybrid case requires OpenSSL with support for
+`SecP256r1MLKEM768`, `s_server -rev`, and the client's parameters; parameterized
+packaging is deferred to the next increment.
 
-`generate_certs.py` y `generate_verification_fixtures.py` se conservan como
-herramientas explícitas: no se ejecutaron durante la importación y rechazan
-directorios existentes. El primer generador apunta ahora al header de CA de
-`firmware/wolfSSL_TLS13/tls13_lab/`. Usar un laboratorio separado para una
-nueva generación; conservar los anteriores y actualizar conscientemente la CA
-pública del firmware. No cambiar la confianza global del sistema.
+`generate_certs.py` and `generate_verification_fixtures.py` remain explicit
+tools: they were not run during the import and reject existing directories.
+The first generator now targets the CA header in
+`firmware/wolfSSL_TLS13/tls13_lab/`. Use a separate laboratory for a new
+generation; preserve earlier fixtures and deliberately update the firmware's
+public CA. Do not change global system trust.
 
-Las fechas de estos fixtures son de octubre de 2026. En particular, `future`
-deja de ser futuro el 20 de octubre a las 20:56:18 UTC. El puente actual usa la
-hora real del Mac; las etiquetas por sí solas no garantizan el rechazo esperado.
-Véanse `host/verification_certs/manifest.json` y `docs/baseline.md`.
+These fixtures are dated October 2026. In particular, `future` ceases to be
+future-dated on October 20 at 20:56:18 UTC. The current bridge uses the Mac's
+actual time; labels alone do not guarantee the expected rejection. See
+`host/verification_certs/manifest.json` and `docs/baseline.md`.
 
-## Procedencia y validación
+## Provenance and validation
 
-La importación procede de la copia verificada del paso 0 y conserva las fuentes
-del firmware sin cambios. Las adaptaciones se limitan a enlaces y rutas del IDE
-y de dos utilidades host. Cada archivo importado y su huella original/final
-constan en `docs/import-manifest.json`.
+The import comes from the verified step-0 backup and preserves the firmware
+sources unchanged. Import adaptations are limited to links and paths in the
+IDE and two host utilities. Each imported file and its original/final hash
+are recorded in `docs/import-manifest.json`.
 
-El respaldo completo con ELF/mapas, historial Git de wolfSSL, entorno Python y
-claves de laboratorio sigue siendo local y privado. Este repositorio permite
-recuperar las fuentes; no pretende ser una imagen completa del Mac o de la placa.
-Los resultados funcionales previos fueron comunicados por el operador; no son
-nuevas ejecuciones de esta copia. No hay campaña de rendimiento, memoria máxima
-o energía validada.
+The full backup, including ELF/map files, wolfSSL Git history, the Python
+environment, and laboratory private keys, remains local and private. This
+repository supports source recovery; it is not a complete image of the Mac or
+the board. Previous functional results were reported by the operator; they are
+not new executions of this copy. No performance, peak-memory, or energy
+measurement campaign has been validated.
 
-Se conservan los avisos y licencias de ST/CMSIS y del submódulo wolfSSL.
+The notices and licenses from ST/CMSIS and the wolfSSL submodule are preserved.
