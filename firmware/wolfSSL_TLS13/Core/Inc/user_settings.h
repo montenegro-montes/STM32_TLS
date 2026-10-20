@@ -3,7 +3,7 @@
 
 /* STM32L4R5ZI-P - wolfSSL TLS 1.3 */
 
-/* Plataforma bare-metal */
+/* Bare-metal platform */
 #define WOLFSSL_NO_SOCK
 #define SINGLE_THREADED
 #define NO_FILESYSTEM
@@ -15,12 +15,12 @@
 #define NO_OLD_TLS
 #define HAVE_HKDF
 
-/* Criptografia */
+/* Cryptography */
 #define HAVE_ECC
 #define HAVE_AESGCM
 #define WOLFSSL_SHA256
 
-/* Reducir algoritmos innecesarios */
+/* Disable unnecessary algorithms */
 #define NO_MD5
 #define NO_SHA
 #define NO_SHA512
@@ -30,10 +30,10 @@
 #define NO_PWDBASED
 #define NO_DES3
 
-/* Implementaciones software */
+/* Software implementations */
 #define NO_ASM
 
-/* Semilla hardware para el generador de wolfCrypt */
+/* Hardware seed source for the wolfCrypt random number generator */
 int stm32_rng_seed(unsigned char* output, unsigned int size);
 #define CUSTOM_RAND_GENERATE_SEED stm32_rng_seed
 

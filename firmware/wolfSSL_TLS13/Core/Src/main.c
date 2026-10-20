@@ -81,7 +81,7 @@ int main(void)
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
   (void)tls_hybrid_run(&hlpuart1);
-  __NOP(); /* Breakpoint final del test hibrido. */
+  __NOP(); /* Breakpoint at the end of the hybrid test. */
 #elif LAB_RUN_TLS13 == 2
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
