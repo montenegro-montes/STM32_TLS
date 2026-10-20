@@ -1,0 +1,41 @@
+{
+  "created_utc": "2026-10-19T20:56:18+00:00",
+  "trusted_ca_sha256": "216ff61467511ff6f94c3f0170dfe9931606e4885aca2924fa65fa6c0524618f",
+  "cases": {
+    "valid": {
+      "dns_name": "stm32-lab.local",
+      "not_before_utc": "2026-10-19T20:51:18+00:00",
+      "not_after_utc": "2026-10-21T20:56:18+00:00",
+      "expected_wolfssl_error": 0,
+      "certificate_sha256": "20f1fab686e18204b2a121957d79c1ed15843d5320b4b4ee53a98bd4fb343625"
+    },
+    "wrong-ca": {
+      "dns_name": "stm32-lab.local",
+      "not_before_utc": "2026-10-19T20:51:18+00:00",
+      "not_after_utc": "2026-10-21T20:56:18+00:00",
+      "expected_wolfssl_error": -188,
+      "certificate_sha256": "059a2e33e24466e71e746f76d17f44f15ae404d29b981e9f5601139bb637adf8"
+    },
+    "wrong-name": {
+      "dns_name": "other.stm32-lab.local",
+      "not_before_utc": "2026-10-19T20:51:18+00:00",
+      "not_after_utc": "2026-10-21T20:56:18+00:00",
+      "expected_wolfssl_error": -322,
+      "certificate_sha256": "2ed7050bbac8368ad18f497d2797299e181ae7f886e11e0c45987d3b20f9970f"
+    },
+    "expired": {
+      "dns_name": "stm32-lab.local",
+      "not_before_utc": "2026-10-17T20:56:18+00:00",
+      "not_after_utc": "2026-10-18T20:56:18+00:00",
+      "expected_wolfssl_error": -151,
+      "certificate_sha256": "980a32a9a17d82cb96fca4c8a9bfce55b6f6d86c199cb443a6cd474e52774a22"
+    },
+    "future": {
+      "dns_name": "stm32-lab.local",
+      "not_before_utc": "2026-10-20T20:56:18+00:00",
+      "not_after_utc": "2026-10-21T20:56:18+00:00",
+      "expected_wolfssl_error": -150,
+      "certificate_sha256": "78a1c1f54a3624c5a9f188649b2819954e64b09d71f6b68a522897557d3166c4"
+    }
+  }
+}

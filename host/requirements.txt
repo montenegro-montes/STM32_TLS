@@ -1,0 +1,5 @@
+# Versions recorded in the step-0 laboratory environment; not newly installed.
+pyserial==3.5
+cryptography==50.0.2
+cffi==2.1.1
+pycparser==3.11
