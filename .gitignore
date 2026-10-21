@@ -3,6 +3,7 @@
 **/__pycache__/
 *.py[cod]
 /.metadata/
+/firmware/wolfSSL_TLS13/.metadata/
 /artifacts/
 /docker/artifacts/
 /results/

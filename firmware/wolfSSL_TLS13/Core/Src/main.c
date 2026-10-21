@@ -25,14 +25,31 @@
 #include "test_tls_verification.h"
 #include "uart_tls_io.h"
 #include "test_tls_hybrid.h"
+#include "test_mtc_merkle.h"
+#include "test_mtc_codec.h"
+#include "test_mtc_auth.h"
+#include "test_mtc_credential.h"
+#include "test_mtc_tls.h"
+#include "test_mtc_landmark.h"
+#include "test_mtc_landmark_credential.h"
+#include "test_mtc_tls_landmark.h"
+#include "mtc_network_client.h"
 /* USER CODE END Includes */
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 /* USER CODE END PTD */
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* 1 = UART TLS experiment; 0 = existing crypto tests and UART echo. */
-#define LAB_RUN_TLS13 3
+/* 13 = landmark MTC TLS network; 12 = offline landmark TLS adapter;
+ * 11 = offline complete landmark credential;
+ * 10 = offline landmark store/membership;
+ * 9 = standalone MTC TLS network; 8 = offline TLS adapter contract;
+ * 7 = offline standalone credential; 6 = offline MTC CA/cosignatures;
+ * 5 = offline MTC codec;
+ * 4 = offline MTC Merkle;
+ * 3 = hybrid TLS; 2 = X.509 cases;
+ * 1 = classical TLS; 0 = existing crypto tests and UART echo. */
+#define LAB_RUN_TLS13 9
 /* USER CODE END PD */
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
@@ -61,7 +78,7 @@ static void MX_LPUART1_UART_Init(void);
 int main(void)
 {
   /* USER CODE BEGIN 1 */
-	tls_verify_case = 4;
+	tls_verify_case = 5;
   /* USER CODE END 1 */
   /* MCU Configuration--------------------------------------------------------*/
   /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
@@ -77,7 +94,41 @@ int main(void)
   MX_RNG_Init();
   MX_LPUART1_UART_Init();
   /* USER CODE BEGIN 2 */
-#if LAB_RUN_TLS13 == 3
+#if LAB_RUN_TLS13 == 13
+  HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(LPUART1_IRQn);
+  (void)mtc_network_landmark_fixture_run(&hlpuart1, MTC_NETWORK_P256);
+  __NOP(); /* Breakpoint: inspect mtc_net_* and landmark store result. */
+#elif LAB_RUN_TLS13 == 12
+  (void)test_mtc_tls_landmark_run();
+  __NOP(); /* Breakpoint: inspect mtc_tl_*; offline contract, no handshake. */
+#elif LAB_RUN_TLS13 == 11
+  (void)test_mtc_landmark_credential_run();
+  __NOP(); /* Breakpoint: inspect mtc_lc_*; credential only, no TLS handshake. */
+#elif LAB_RUN_TLS13 == 10
+  (void)test_mtc_landmark_run();
+  __NOP(); /* Breakpoint: inspect mtc_lm_*; no landmark certificate/TLS verdict. */
+#elif LAB_RUN_TLS13 == 9
+  HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(LPUART1_IRQn);
+  (void)mtc_network_fixture_run(&hlpuart1, MTC_NETWORK_P256);
+  __NOP(); /* Breakpoint: inspect mtc_net_* after the real TLS exchange. */
+#elif LAB_RUN_TLS13 == 8
+  (void)test_mtc_tls_run();
+  __NOP(); /* Breakpoint: adapter contract only, no TLS handshake. */
+#elif LAB_RUN_TLS13 == 7
+  (void)test_mtc_credential_run();
+  __NOP(); /* Breakpoint: inspect mtc_cred_* and earlier regression results. */
+#elif LAB_RUN_TLS13 == 6
+  (void)test_mtc_auth_run();
+  __NOP(); /* Breakpoint: inspect mtc_auth_*, mtc_codec_* and mtc_selftest_*. */
+#elif LAB_RUN_TLS13 == 5
+  (void)test_mtc_codec_run();
+  __NOP(); /* Breakpoint: inspect mtc_codec_* and mtc_selftest_* variables. */
+#elif LAB_RUN_TLS13 == 4
+  (void)test_mtc_merkle_run();
+  __NOP(); /* Breakpoint: inspect mtc_selftest_* variables. */
+#elif LAB_RUN_TLS13 == 3
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
   (void)tls_hybrid_run(&hlpuart1);

@@ -1,0 +1,9 @@
+#ifndef STM32_TEST_MTC_LANDMARK_CREDENTIAL_H
+#define STM32_TEST_MTC_LANDMARK_CREDENTIAL_H
+#include <stdint.h>
+extern volatile uint32_t mtc_lc_done,mtc_lc_passed,mtc_lc_checks,mtc_lc_expected_checks;
+extern volatile uint32_t mtc_lc_failures,mtc_lc_first_failure,mtc_lc_phase,mtc_lc_vector;
+extern volatile uint32_t mtc_lc_failure_phase,mtc_lc_failure_vector;
+extern volatile int mtc_lc_result,mtc_lc_expected,mtc_lc_actual,mtc_lc_regression_result,mtc_lc_auth_result;
+int test_mtc_landmark_credential_run(void);
+#endif
