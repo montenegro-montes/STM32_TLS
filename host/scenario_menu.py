@@ -23,6 +23,7 @@ from prepare_run import atomic_text, find_elf_candidates
 from session_control import SessionControl
 from landmark_phase_help import phase_instructions, mtc_landmark_credential_instructions, mtc_landmark_tls_instructions
 from evidence import PacketCapture, stamp
+from mtc_key_lookup import find_matching_source_key
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = [
@@ -597,7 +598,8 @@ def run_scenario(scenario, args, session, bridge, list_ports):
                    name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
                    for name in ('bin/stm32-lab', 'host/scenario_menu.py',
                                 'host/uart_tcp_bridge.py', 'host/uart_frames.py',
-                                'host/session_control.py', 'host/prepare_run.py', 'host/evidence.py')}}
+                                'host/session_control.py', 'host/prepare_run.py', 'host/evidence.py',
+                                'host/mtc_key_lookup.py')}}
     section('4/4  SERVER EXECUTION')
     print('  Each repetition uses a separate single-connection server.')
     print('  At SERVER READY, RESET once, let the new boot run, then confirm Enter.')
@@ -768,7 +770,7 @@ def mtc_network_instructions():
     print('  The host uses live UTC and requires the matching local server key.')
     print('  Numbered scenarios 7/8 launch the dedicated runner and its owned bridge.')
     print('  Or close this menu and run:')
-    print('    ./bin/stm32-mtc --server-key /path/to/matching-key.pem --run --mode8-verified')
+    print('    ./bin/stm32-mtc --run --mode8-verified')
     print('  Default ELF: this repository Release/wolfSSL_TLS13.elf.')
     print('  At SERVER READY reset once, let the board RUN, then press Enter.')
     print('  Client PASS requires mtc_net_done=1, mtc_net_passed=1, mtc_net_result=0,')
@@ -795,21 +797,30 @@ def launch_mtc_network(scenario, args, bridge, lock):
     gate = 'mode-12 PASS, build/flash mode 13' if landmark else 'mode-8 PASS, build/flash mode 9'
     if ask('  After ' + gate + '. [Enter] Continue / [b] Back: ').lower() == 'b':
         return
-    key = ask('  Matching local server key path (no quotes), or b to go back: ')
-    if key.lower() == 'b':
-        return
+    profile = 'landmark' if landmark else 'standalone'
+    public = ROOT / ('host/mtc_network_landmark' if landmark else 'host/mtc_network')
+    manifest = json.loads((public / 'manifest.json').read_text())
+    key = find_matching_source_key(manifest)
+    if key is not None:
+        field('Matching source-snapshot key', key)
+        print('  Its public SPKI matches the selected MTC certificate.')
+    else:
+        entered = ask('  Matching local server key path (no quotes), or b to go back: ')
+        if entered.lower() == 'b':
+            return
+        key = Path(entered).expanduser()
     default = ROOT / 'firmware/wolfSSL_TLS13/Release/wolfSSL_TLS13.elf'
     selected = ask('  ELF flashed [Enter = repository Release], or path: ')
     elf = Path(selected).expanduser() if selected else default
-    if not Path(key).expanduser().is_file() or not elf.is_file():
+    if not key.is_file() or not elf.is_file():
         print('  Key and ELF must exist. No new server was started.')
         return
     command = [sys.executable, str(ROOT / 'host/mtc_network_run.py'),
                '--group', group, '--elf', str(elf.resolve()),
-               '--server-key', str(Path(key).expanduser().resolve()),
+               '--server-key', str(key.resolve()),
                '--board-wait', str(args.board_wait), '--baud', str(args.baud),
                '--attempt-timeout', str(args.attempt_timeout), '--run',
-               '--profile', 'landmark' if landmark else 'standalone',
+               '--profile', profile,
                '--mode12-verified' if landmark else '--mode8-verified']
     for option, value in (('--image', args.image), ('--results', args.results), ('--port', args.port)):
         if value is not None:

@@ -49,8 +49,9 @@ cd /Users/joseantoniomontenegromontes/STM32CubeIDE/STM32_TLS
 ```
 
 Select **7: MTC standalone / P-256**. The menu explains the build settings and
-asks for the matching local laboratory key path. Enter the path without shell
-quotes. Press Enter at the ELF prompt to use this repository's Release build.
+checks the one key path in the pinned source snapshot against the public
+certificate. It asks for a key path only if no match is found; enter that path
+without shell quotes. Press Enter at the ELF prompt to use this repository's Release build.
 The menu stops its own bridge and hands over to the dedicated launcher, which
 owns a single fresh bridge/server attempt and releases them on exit. The key is
 not copied. Host preflight checks its public SPKI against the fixed certificate
@@ -62,13 +63,15 @@ For instructions without opening the serial port:
 ./bin/stm32-lab --mtc-network-help
 ```
 
-Alternatively, start the dedicated launcher directly (replace the key path):
+Alternatively, start the dedicated launcher directly:
 
 ```sh
-./bin/stm32-mtc --server-key /absolute/path/to/matching-key.pem --run --mode8-verified
+./bin/stm32-mtc --run --mode8-verified
 ```
 
-Without `--run`, this command only prepares metadata, hashes the ELF and checks
+If the matching snapshot key is absent, the interactive launcher asks for its
+path; use `--server-key /absolute/path/to/key` to supply it explicitly.
+Without `--run`, the command only prepares metadata, hashes the ELF and checks
 the public key via local OpenSSL; it does not open serial or start Docker.
 `--mode8-verified` is the operator's declaration of the completed offline test,
 not automated proof. Default ELF is `firmware/wolfSSL_TLS13/Release/wolfSSL_TLS13.elf`.

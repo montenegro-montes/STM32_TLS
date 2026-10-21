@@ -31,8 +31,9 @@ until you are ready to build/flash another phase. If a phase fails, preserve
 its first error, phase/vector and debugger values before resetting.
 
 For mode 9, close other bridges/serial monitors. Start `./bin/stm32-lab`, select
-7 for the first P-256 attempt, supply the matching local MTC server key and use
-the repository Release ELF default. At SERVER READY reset once, let the target
+7 for the first P-256 attempt. The menu checks the matching key in the pinned
+source snapshot and asks for a path only if no match is found. Use the
+repository Release ELF default. At SERVER READY reset once, let the target
 run, then press Enter. For hybrid, rebuild/flash with `MTC_NETWORK_HYBRID` and
 select scenario 8. Server status is not a client verdict. Host records link the
 backend logs and bridge/boot evidence under `artifacts/mtc-network` and results.

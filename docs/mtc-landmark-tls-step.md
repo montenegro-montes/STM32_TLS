@@ -42,7 +42,9 @@ Set `LAB_RUN_TLS13` to `13`. The provided branch calls
 Release and flash manually, then set the final breakpoint at the `__NOP()`
 after that call. For hybrid, change the argument to `MTC_NETWORK_HYBRID`,
 clean/build/flash again and select menu scenario 10. Scenario 9 is P-256.
-Use the same matching local laboratory server key as the standalone profile;
+The launcher auto-checks the matching source-snapshot key used by standalone
+and asks for a path only when it is absent or does not match. `--server-key`
+remains an explicit override. Use the same matching laboratory key;
 the public landmark certificate has the same P-256 SPKI. The launcher checks
 the key's public SPKI before starting the server. It also checks the public
 certificate hash, MTS1 pin, firmware material hash and real UTC validity.
@@ -58,7 +60,7 @@ Or use the dedicated runner after the mode-12 board check:
 
 ```sh
 ./bin/stm32-mtc --profile landmark --group P-256 \
-  --server-key /absolute/path/to/matching-key.pem --run --mode12-verified
+  --run --mode12-verified
 ```
 
 For hybrid replace `P-256` with `SecP256r1MLKEM768` and flash the hybrid

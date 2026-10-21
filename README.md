@@ -201,7 +201,9 @@ The original [proposal](proposals/mtc-tls-adapter/README.md) is retained as hist
 
 The P-256 client and manual host launcher are installed. Follow the
 [mode-9 procedure](docs/mtc-network-step.md). Use menu scenario 7 or
-`./bin/stm32-mtc --server-key /path/to/matching-key.pem --run --mode8-verified`.
+`./bin/stm32-mtc --run --mode8-verified`. The launcher checks the one
+key in the source snapshot against the pinned certificate and asks for a path
+only when it cannot find a match. `--server-key` remains an explicit override.
 The repository Release ELF is selected by default. No Docker rebuild is required
 for these host/firmware additions if the existing image has the MTC backend.
 Mode 8 passed on an earlier source snapshot; mode 9, hybrid MTC, landmark

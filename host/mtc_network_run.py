@@ -20,6 +20,7 @@ import subprocess
 import sys
 import time
 import uuid
+from mtc_key_lookup import checked_public_key, find_matching_source_key
 
 ROOT=Path(__file__).resolve().parents[1]
 GROUPS={'P-256':'MTC_NETWORK_P256', 'SecP256r1MLKEM768':'MTC_NETWORK_HYBRID'}
@@ -41,25 +42,6 @@ def image_identity(image):
     if result.returncode or not re.fullmatch(r'sha256:[0-9a-f]{64}',identity):
         raise ValueError('Cannot resolve the existing Docker image to an immutable ID')
     return identity
-
-
-def checked_public_key(key_path, openssl, expected):
-    executable=shutil.which(openssl)
-    if executable is None:
-        raise ValueError('Requested OpenSSL executable is unavailable; no installation attempted')
-    # The only output captured from the key is its public SPKI. Never log key bytes.
-    result=subprocess.run([executable,'pkey','-in',str(key_path),'-passin','pass:',
-                           '-pubout','-outform','DER'],stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
-    if result.returncode or not result.stdout or len(result.stdout)>8192:
-        raise ValueError('Cannot export public key; supply the matching unencrypted laboratory key')
-    public_hash=hashlib.sha256(result.stdout).hexdigest()
-    if public_hash!=expected:
-        raise ValueError('Server key does not match the selected public MTC certificate')
-    version=subprocess.run([executable,'version'],capture_output=True,text=True,timeout=10)
-    if version.returncode:
-        raise ValueError('Cannot record OpenSSL version')
-    return public_hash,version.stdout.strip()
 
 
 def print_client_checks(manifest,profile):
@@ -87,7 +69,7 @@ def main():
     parser.add_argument('--group',choices=tuple(GROUPS),default='P-256')
     parser.add_argument('--elf',type=Path,default=ROOT/'firmware/wolfSSL_TLS13/Release/wolfSSL_TLS13.elf',
                         help='ELF flashed manually; defaults to this repository Release build')
-    parser.add_argument('--server-key',type=Path,required=True,help='matching local laboratory key; never copied')
+    parser.add_argument('--server-key',type=Path,help='override the matching key found in the pinned source snapshot')
     parser.add_argument('--openssl',default='openssl',help='local OpenSSL for public-key matching only')
     parser.add_argument('--image',help='existing image; otherwise use artifacts/image/image-id.txt')
     parser.add_argument('--port',help='explicit ST-LINK port')
@@ -111,9 +93,10 @@ def main():
         parser.error('--run requires operator confirmation --mode8-verified')
     if args.run and args.profile=='landmark' and not args.mode12_verified:
         parser.error('--run with landmark requires operator confirmation --mode12-verified')
-    args.elf=args.elf.expanduser().resolve(); key=args.server_key.expanduser().resolve()
-    if not args.elf.is_file() or not key.is_file():
-        parser.error('ELF and matching local server key must exist')
+    args.elf=args.elf.expanduser().resolve()
+    if not args.elf.is_file():
+        parser.error('ELF must exist')
+    key=args.server_key.expanduser().resolve() if args.server_key is not None else None
     if args.results is not None:
         args.results=args.results.expanduser().resolve()
     from prepare_run import atomic_text
@@ -129,6 +112,19 @@ def main():
         manifest=json.loads((public/'manifest.json').read_text())
         if manifest['schema']!=1:
             raise ValueError('Unsupported public manifest schema')
+        if key is None:
+            key=find_matching_source_key(manifest,args.openssl)
+            if key is not None:
+                print('Matching source-snapshot key found:',key)
+            elif sys.stdin.isatty():
+                entered=input('Matching local MTC server key path (or b to cancel): ').strip()
+                if not entered or entered.lower()=='b':
+                    raise ValueError('No server key selected')
+                key=Path(entered).expanduser().resolve()
+            else:
+                raise ValueError('No matching source-snapshot key found; supply --server-key')
+        if not key.is_file():
+            raise ValueError('Matching local server key does not exist: '+str(key))
         certificate=public/'server.pem'
         pem=certificate.read_bytes()
         if hashlib.sha256(pem).hexdigest()!=manifest['server_certificate_sha256_pem']:
@@ -177,7 +173,8 @@ def main():
                 'network_started':False,'on_disk_source_sha256':{
                     name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
                     for name in ('host/mtc_network_run.py','host/scenario_menu.py','host/uart_tcp_bridge.py',
-                                 'host/session_control.py','host/evidence.py','firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.c',
+                                 'host/session_control.py','host/evidence.py','host/mtc_key_lookup.py',
+                                 'firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.c',
                                  'firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c',
                                  'firmware/wolfSSL_TLS13/mtc_core/mtc_network_landmark_fixture.c',
                                  'firmware/wolfSSL_TLS13/mtc_core/mtc_network_native.c')}}
