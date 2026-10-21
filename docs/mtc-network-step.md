@@ -2,13 +2,14 @@
 
 ## Status
 
-The operator confirmed offline mode 8 on 2026-10-21: 316 checks, zero failures,
-passed 1, result 0. The network client is now installed and selected in main.c.
-No firmware build, host launcher, Docker, OpenSSL operation, serial access or
-board test has been executed by the agent for this increment. First network
-acceptance is pending. Classical/hybrid X.509 modes and offline modes remain
-available. Recheck classical and hybrid X.509 through the adapter wrappers as
-part of regression acceptance; earlier baseline results do not establish that.
+The operator confirmed both mode-9 standalone network groups on 2026-10-21:
+P-256 (scenario 7) and SecP256r1MLKEM768 (scenario 8). Final-breakpoint
+client values show `mtc_net_passed=1`, result 0 and the credential, native
+CertificateVerify/Finished, group, application and cleanup checks passing.
+The host has separate completed server/capture records for each group. The
+classical five-case and hybrid X.509 regressions were also operator-confirmed.
+The agent did not build, flash or operate the board. See the
+[functional validation record](functional-validation.md) for evidence limits.
 
 This implements the restricted local Plants-07/TAI-04 standalone profile, with
 P-256 credential signatures and two required signers. Landmark, generic TAI-05,
@@ -165,14 +166,15 @@ remain null in host metadata until independently observed. Server exit code 0
 never establishes STM32 acceptance. No compute timing, energy, peak-memory or
 performance results are generated. Missing measurements remain null.
 
-## Next acceptance steps
+## Reproduction and further controls
 
-After a successful P-256 attempt, repeat with a separate hybrid build using
-`MTC_NETWORK_HYBRID` and menu scenario 8 (or launcher group
-`--group SecP256r1MLKEM768`). A P-256 success is not hybrid validation.
-Follow the still-pending [negative and regression matrix](../proposals/mtc-network-client/validation-plan.md).
-Dedicated malformed CertificateVerify/Finished tests, fragmentation, repeated
-runs, resource characterization and measurement instrumentation remain pending.
+Reproduce the hybrid client with a separate `MTC_NETWORK_HYBRID` build and
+menu scenario 8 (or launcher group `--group SecP256r1MLKEM768`). Both groups
+have operator-observed functional PASS results. The historical
+[negative-control plan](../proposals/mtc-network-client/validation-plan.md)
+contains additional tests beyond this completed functional matrix. Dedicated
+malformed native CertificateVerify/Finished tests, fragmentation, repeated
+runs, resource characterization and measurement campaigns are future work.
 
 The proposal remains historical preparation material. Installed source hashes
 and backup location are in `mtc-network-reference.json`. Returning to mode 8

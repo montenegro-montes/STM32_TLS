@@ -8,14 +8,16 @@ and fixtures are preserved. The new mode 6 has not been compiled or run by the
 agent. The operator subsequently supplied a final-breakpoint capture with
 all 109 controls passing, plus the codec and Merkle regressions, with zero
 failures. That accepts this increment; the next
-[complete-credential increment](mtc-credential-step.md) has separate pending acceptance.
+[complete-credential increment](mtc-credential-step.md) was separately
+operator-validated.
 
 This increment authenticates the laboratory CA's representation certificate
 and the configured two-signer policy, then verifies standalone signatures on
 a supplied subtree root. It does not enable MTC TLS, install a TLS peer key,
 or produce a server-identity acceptance verdict. Full credential binding and
 leaf hostname/date/serial/revocation policy are the following increment before
-TLS integration. Menu scenarios 7–10 remain unavailable.
+TLS integration. The later menu scenarios 7–10 are separately
+operator-validated; mode 6 alone does not establish their TLS results.
 
 ## Trusted inputs and supported profile
 

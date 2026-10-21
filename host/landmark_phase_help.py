@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Display pending board validation steps; no serial, Docker or verifier calls."""
+"""Display completed board validation phases; no serial, Docker or verifier calls."""
 import argparse
 import json
 from pathlib import Path
@@ -7,24 +7,24 @@ ROOT=Path(__file__).resolve().parents[1]
 def section(title):
     print('\n'+'='*72+'\n  '+title+'\n'+'='*72)
 def phase_instructions():
-    section('PENDING VALIDATION - current source tree')
+    section('FUNCTIONAL VALIDATION - operator-confirmed')
     print('  Firmware mode and network menu scenario are different selectors.')
     print('  Build Release and flash manually for each firmware mode/group.')
-    print('  No tests are started by this help command. Suggested order:')
-    print('    1. Mode 8: rerun offline adapter/standalone regressions after parser extraction.')
-    print('    2. Modes 2/3: classical and hybrid X.509 regression through current wrappers.')
-    print('    3. Mode 9, P-256: menu scenario 7, first real standalone MTC handshake.')
-    print('    4. Mode 9, hybrid: menu scenario 8, separate MTC_NETWORK_HYBRID build.')
-    print('    5. Mode 10: offline landmark store/membership, 440 planned checks.')
-    print('    6. Mode 11: offline complete landmark credential, 1308 planned checks.')
-    print('    7. Mode 12: offline landmark TLS adapter, 11 planned cases plus regressions.')
-    print('    8. Mode 13, P-256: menu scenario 9, first landmark TLS handshake.')
-    print('    9. Mode 13, hybrid: menu scenario 10, separate hybrid build.')
+    print('  No tests are started by this help command. Reproduction order:')
+    print('    1. Mode 8: offline adapter/standalone regressions, operator PASS.')
+    print('    2. Modes 2/3: classical and hybrid X.509, operator PASS.')
+    print('    3. Mode 9, P-256: standalone scenario 7, operator PASS.')
+    print('    4. Mode 9, hybrid: standalone scenario 8, operator PASS.')
+    print('    5. Mode 10: offline landmark store/membership, 440 checks PASS.')
+    print('    6. Mode 11: offline landmark credential, 1308 checks PASS.')
+    print('    7. Mode 12: offline landmark TLS adapter, 11 cases / 206 checks PASS.')
+    print('    8. Mode 13, P-256: landmark scenario 9, operator PASS.')
+    print('    9. Mode 13, hybrid: landmark scenario 10, operator PASS.')
     print('  Modes 8/10/11/12 need no host or bridge. Modes 9/13 need the matching key.')
-    print('  Mode 9 remains selected. Earlier screenshots do not validate revised source.')
-    print('  Mode 13 landmark TLS needs board validation; energy remains later work.')
+    print('  A new source change requires fresh build/flash and regression evidence.')
+    print('  Functional checks are complete; energy remains separate work.')
     print('  Mode 12/13 procedure: '+str(ROOT/'docs/mtc-landmark-tls-step.md'))
-    print('  Full checklist: '+str(ROOT/'docs/pending-validation.md'))
+    print('  Validation record: '+str(ROOT/'docs/functional-validation.md'))
 def mtc_landmark_credential_instructions():
     section('COMPLETE LANDMARK CREDENTIAL - offline firmware mode 11')
     print('  Project: '+str(ROOT/'firmware/wolfSSL_TLS13'))

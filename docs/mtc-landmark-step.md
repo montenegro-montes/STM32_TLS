@@ -2,17 +2,18 @@
 
 ## Scope and current status
 
-Source is prepared; compilation and target acceptance are pending. The agent
-has not compiled, executed tests, started Docker/serial, or accessed the board.
-The selected firmware mode remains **9**, awaiting the standalone network test.
-This optional new offline test is **firmware mode 10**. It is distinct from
-numbered menu scenario 10, whose landmark TLS client is still unimplemented.
+The operator confirmed firmware mode 10 at its final breakpoint on 2026-10-21:
+`mtc_lm_passed=1`, result 0, 440/440 checks and zero failures. The agent did
+not build, flash or operate the board. Mode 10 is an offline store/membership
+test; numbered menu scenario 10 is the separately validated hybrid landmark
+TLS client. See the [functional validation record](functional-validation.md).
 
 The increment imports a small pinned MTS1 table and checks signature-free
 landmark proof membership against its exact provisioned root and individual
-trust-anchor ID. It does not yet validate a complete landmark certificate,
-hostname, certificate validity/purpose/revocation, SPKI or TLS key possession.
-It does not enable landmark processing in the TLS adapter or host server menu.
+trust-anchor ID. Mode 10 alone does not validate a complete landmark certificate, hostname,
+certificate validity/purpose/revocation, SPKI or TLS key possession. Those
+boundaries have separate mode-11 and mode-13 operator results.
+Mode 10 alone does not test the separate TLS adapter or host server menu.
 A membership PASS is not a credential, CertificateVerify or Finished verdict.
 
 ## Provisioned trust boundary
@@ -58,13 +59,13 @@ only membership/index/interval/root, never a peer key or authentication flags.
 
 The implementation is isolated in `mtc_landmark.[ch]`. A new read-only helper
 in `mtc_auth.[ch]` checks the existing authenticated authority marker/scope/time;
-it does not authenticate new data. The standalone credential verifier, TLS
-adapter, native CertificateVerify/Finished and network client are unchanged.
+it does not authenticate new data. The standalone credential verifier and network adapter are separate modules;
+this landmark store test does not exercise their TLS behavior.
 
 ## Run manually when ready
 
-1. Finish the pending mode-9 network test when the board is available; this
-   increment does not turn it into a PASS or replace that acceptance.
+1. Use the [functional validation record](functional-validation.md) to keep
+   this offline result separate from the mode-9 network result.
 2. To test this independent offline block, Refresh the repository CubeIDE
    project `firmware/wolfSSL_TLS13` and set `LAB_RUN_TLS13 10` in main.c.
 3. Clean/build Release and flash manually. Debug retains the baseline include
@@ -90,7 +91,7 @@ authentication, codec and Merkle regressions. Their passing results remain
 required. The 440 new checks include positive framing/ID/membership checks,
 22 negative import cases, 18 negative membership cases, all 52 strict MTS1
 prefixes, all 115 strict landmark-proof prefixes, capacity errors and failed
-re-import invalidation. This is a planned count, not an executed result.
+re-import invalidation. The operator observed all 440 checks and zero failures on the board.
 
 On failure, preserve `mtc_lm_actual`, `mtc_lm_expected`,
 `mtc_lm_first_failure`, `mtc_lm_failure_phase`, `mtc_lm_failure_case`,
@@ -106,14 +107,12 @@ To display instructions without serial or Docker:
 ```
 
 Menu tool `l` displays the same procedure and stops its bridge for the offline
-test. Keep or return to mode 9 for the pending standalone network run; its
-breakpoint is still immediately after `mtc_network_fixture_run()`.
+test. The standalone network client is separately available in mode 9; its
+breakpoint is immediately after `mtc_network_fixture_run()`.
 
-## Subsequent work
+## Subsequent integration and measurements
 
-After this block passes, share the existing certificate identity/date/purpose/
-revocation checks with a full landmark credential verifier, enforce negotiated
-individual selection in the adapter and add real TLS landmark tests. Preserve
-standalone behavior and require its regressions before that integration.
-Native negative CertificateVerify/Finished controls, hybrid network acceptance,
-resource characterization, timing and energy remain pending.
+The later complete landmark credential, TLS adapter and P-256/hybrid network
+clients are installed and operator-validated in modes 11-13. Native negative
+CertificateVerify/Finished controls, resource characterization, timing and
+energy measurement campaigns remain separate future work.

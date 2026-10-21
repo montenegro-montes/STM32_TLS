@@ -200,8 +200,8 @@ Optional instructions can be displayed without opening serial or Docker:
 ```
 
 Menu tool `c` shows the procedure and stops its owned bridge. **Firmware mode 7
-is unrelated to numbered menu scenario 7**: the latter is the still-unavailable
-standalone TLS test. This increment does not enable that numbered scenario.
+is unrelated to numbered menu scenario 7**: the latter is the separately
+validated standalone TLS P-256 test. Mode 7 alone does not establish it.
 
 Optional fixture reproduction into a new directory, with the recorded MT source:
 

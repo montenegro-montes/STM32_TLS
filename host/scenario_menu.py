@@ -33,10 +33,10 @@ SCENARIOS = [
     ('Classical X.509: expired', 'x509', 'P-256', 'expired', 'TLS_VERIFY_EXPIRED', 3),
     ('Classical X.509: not yet valid', 'x509', 'P-256', 'future', 'TLS_VERIFY_FUTURE', 4),
     ('Hybrid X.509: valid', 'x509', 'SecP256r1MLKEM768', 'valid', None, None),
-    ('MTC standalone / P-256 [mode 9, first network validation]', 'mtc-standalone', 'P-256', 'valid', None, None),
-    ('MTC standalone / hybrid [mode 9, pending network validation]', 'mtc-standalone', 'SecP256r1MLKEM768', 'valid', None, None),
-    ('MTC landmark / P-256 [mode 13, pending network validation]', 'mtc-landmark', 'P-256', 'valid', None, None),
-    ('MTC landmark / hybrid [mode 13, pending network validation]', 'mtc-landmark', 'SecP256r1MLKEM768', 'valid', None, None),
+    ('MTC standalone / P-256 [mode 9]', 'mtc-standalone', 'P-256', 'valid', None, None),
+    ('MTC standalone / hybrid [mode 9]', 'mtc-standalone', 'SecP256r1MLKEM768', 'valid', None, None),
+    ('MTC landmark / P-256 [mode 13]', 'mtc-landmark', 'P-256', 'valid', None, None),
+    ('MTC landmark / hybrid [mode 13]', 'mtc-landmark', 'SecP256r1MLKEM768', 'valid', None, None),
 ]
 
 
@@ -862,7 +862,7 @@ def mtc_tls_instructions():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--phases-help', action='store_true',
-                        help='show pending validation phases without serial or Docker')
+                        help='show functional validation and reproduction phases without serial or Docker')
     parser.add_argument('--mtc-landmark-tls-help', action='store_true',
                         help='show landmark TLS modes 12/13 without serial or Docker')
     parser.add_argument('--mtc-landmark-credential-help', action='store_true',
@@ -959,14 +959,14 @@ def main():
             print('\n  FUNCTIONAL TESTS')
             for number, scenario in enumerate(SCENARIOS[:6], 1):
                 print(f'    {number:2}  {scenario[0]}')
-            print('\n  MTC STANDALONE - first network validation')
+            print('\n  MTC STANDALONE')
             for number, scenario in enumerate(SCENARIOS[6:8], 7):
                 print(f'    {number:2}  {scenario[0]}')
-            print('\n  MTC LANDMARK - pending network validation')
+            print('\n  MTC LANDMARK')
             for number, scenario in enumerate(SCENARIOS[8:], 9):
                 print(f'    {number:2}  {scenario[0].split(" [", 1)[0]}')
             print('\n  TOOLS')
-            print('     h  Show pending validation phases')
+            print('     h  Show functional validation record and phase instructions')
             print('     u  Landmark TLS adapter/network - modes 12/13 instructions')
             print('     v  Complete landmark credential - offline board test instructions')
             print('     l  Landmark store/membership - offline board test instructions')

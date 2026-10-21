@@ -2,10 +2,13 @@
 
 ## Status and scope
 
-Source is prepared for an offline adapter contract and a real TLS 1.3 client.
-Neither a firmware build nor a board/network acceptance run has been performed
-for this increment. Treat all debugger values below as expected observations.
-The default firmware selector remains mode 9 until you change and flash it.
+The operator confirmed the offline mode-12 contract (11 cases, 206 checks,
+zero failures) and both real mode-13 TLS profiles on 2026-10-21. The P-256
+and SecP256r1MLKEM768 runs reached the final breakpoint with client PASS,
+landmark store result 0, native TLS checks and application success. Separate
+host server/capture records were completed. The agent did not build, flash
+or operate the board. See the [functional validation record](functional-validation.md)
+for evidence limits. Select each firmware mode/group explicitly when reproducing.
 
 The landmark binding sends the group identifier `caID.2.1.1` in ClientHello
 and requires the exact individual identifier `caID.1.1.1` in EncryptedExtensions.

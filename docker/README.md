@@ -3,9 +3,11 @@
 Prepared for operator execution. The host coordination corrections described
 below have been reviewed in source only; the agent has not executed builds,
 containers, installations, tests, or board operations for these corrections.
-On 2026-10-20 the operator subsequently reported all currently available
-functional scenarios working. No raw-transcript audit or performance/energy
-campaign is implied by that report.
+On 2026-10-21 the operator completed the ten-phase functional matrix,
+including all four MTC network profiles. The host records and debugger
+observations have distinct evidence boundaries; see the
+[functional validation record](../docs/functional-validation.md). No
+performance or energy campaign is implied by these tests.
 
 ## Architecture
 
@@ -26,8 +28,8 @@ the tag does not prove which source/version is installed.
 | --- | --- | --- | --- |
 | X.509 / P-256 | Python verification server | `STM32 TLS13 PING` → `MAC TLS13 PONG` | Classical client and five cases exist |
 | X.509 / SecP256r1MLKEM768 | Patched OpenSSL `s_server -rev` | `PING` → `GNIP` | Positive hybrid client exists |
-| MTC standalone / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Mode 9 installed; network validation pending |
-| MTC landmark / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Mode 13 installed; network validation pending |
+| MTC standalone / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Mode 9 operator-validated for both groups |
+| MTC landmark / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Mode 13 operator-validated for both groups |
 
 Python's linked OpenSSL can differ from the patched executable. The runner
 records both versions and the backend. Do not treat measurements across these
@@ -181,7 +183,8 @@ select firmware mode 8, clean/build Release, flash and break after
 `test_mtc_tls_run()`. Instructions: `./bin/stm32-lab --mtc-tls-help` or menu tool `t`.
 See [the adapter procedure](../docs/mtc-tls-step.md). This local test does not
 establish CertificateVerify, Finished or a real MTC TLS handshake result.
-Standalone menu scenarios 7/8 use the dedicated mode-9 launcher; landmark remains unavailable.
+Standalone menu scenarios 7/8 use mode 9; landmark scenarios 9/10 use mode 13.
+All four combinations passed the operator's functional target checks.
 
 ## Validate the host corrections manually
 
@@ -497,7 +500,7 @@ Distinguish target-only power from ST-LINK/debugger consumption. Preserve
 individual samples, failures, and missing acquisitions. Do not substitute zero
 for missing data or infer STM32 compute/energy from container or bridge timings.
 
-## Standalone MTC first real handshake: mode 9
+## Standalone MTC network: mode 9
 
 Follow [the installed network procedure](../docs/mtc-network-step.md).
 Menu scenario 7 selects P-256; scenario 8 requires a separately built hybrid
@@ -505,31 +508,30 @@ firmware. Both share the existing bridge, reset permission and single-attempt
 container runner. Firmware/host additions do not require an image rebuild when
 the saved image already contains the patched MTC OpenSSL backend.
 The matching private laboratory key is supplied locally and mounted read-only;
-it is never copied into the project or image. Mode-9 acceptance remains pending.
+it is never copied into the project or image. Both mode-9 groups passed the
+operator's target checks.
 
 ## Landmark foundation: offline mode 10
 
 A bounded pinned MTS1 store, exact landmark-ID encoding and entry membership
 checks are prepared. See [the offline procedure](../docs/mtc-landmark-step.md).
-Use `./bin/stm32-lab --mtc-landmark-help` or menu tool `l`. Planned acceptance
-is 440 checks plus earlier regressions; no tests have been run by the agent.
-Firmware mode 9 remains selected. This does not enable landmark certificates
-or landmark TLS, and generates no timing/energy results.
+Use `./bin/stm32-lab --mtc-landmark-help` or menu tool `l`. The operator
+confirmed 440 checks and earlier regressions. Mode 10 alone does not establish
+landmark TLS or generate timing/energy results.
 
 ## Complete landmark credential: offline mode 11
 
-The full restricted landmark credential verifier and 1308 planned checks are
-prepared. It shares identity/date/purpose/revocation/key checks with standalone,
+The full restricted landmark credential verifier and its 1308 checks are
+installed. It shares identity/date/purpose/revocation/key checks with standalone,
 then requires exact individual selection and pinned-root membership. See
-[the mode-11 procedure](../docs/mtc-landmark-credential-step.md). Source/test acceptance remains pending.
-Rerun mode 8 after this shared-parser extraction before the network attempts.
-Mode 9 remains selected; use `./bin/stm32-lab --phases-help` for the full queue.
-Landmark TLS and time/energy measurements are not enabled by this increment.
+[the mode-11 procedure](../docs/mtc-landmark-credential-step.md). The operator
+confirmed 1308 checks and the earlier regressions. Mode 11 alone does not
+validate landmark TLS or produce time/energy measurements.
 
 
-## STM32 landmark TLS candidate
+## STM32 landmark TLS: mode 13
 
 The existing MTC-capable image can serve `mtc-landmark` for the new firmware
 mode 13. The host launcher selects the profile with `--profile landmark`;
-see [the project procedure](../docs/mtc-landmark-tls-step.md). Firmware and
-board acceptance remain pending.
+see [the project procedure](../docs/mtc-landmark-tls-step.md). Both P-256 and hybrid mode-13 profiles passed the operator's board checks.
+See [the validation record](../docs/functional-validation.md) for evidence limits.

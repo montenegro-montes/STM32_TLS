@@ -13,7 +13,7 @@ The agent has not built firmware, run tests, launched Docker, or used the board.
 The operator subsequently supplied a final-breakpoint debugger capture with
 all 535 checks passing (`done=1`, `passed=1`, `result=0`, `failures=0`).
 That target result accepts the Merkle primitive increment. The following codec
-increment has its own [procedure and pending acceptance](mtc-codec-step.md).
+increment has its own [validated procedure](mtc-codec-step.md).
 
 ## Added behavior
 
@@ -48,7 +48,8 @@ primitive. An inclusion root must eventually be authenticated independently:
 matching a root supplied by an attacker proves no trust or server identity.
 This increment adds no credential parser, MTC CA validation, cosigner policy,
 checkpoint freshness, revocation checks, TLS negotiation, or CertificateVerify
-key installation. Menu scenarios 7–10 therefore remain unavailable.
+key installation. The later TLS menu scenarios 7–10 are separately
+operator-validated; this Merkle test alone does not establish them.
 
 ## Run on the board
 

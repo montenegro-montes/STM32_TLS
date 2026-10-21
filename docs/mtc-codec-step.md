@@ -13,7 +13,7 @@ public input/vector files but did not execute the C harness, compile firmware,
 run Docker or operate the board. The operator subsequently provided a final-
 breakpoint capture with all 1,158 codec checks passing and all 535 Merkle checks
 passing, with zero failures. That accepts this codec increment. The next
-[CA/cosignature increment](mtc-auth-step.md) has separate pending acceptance.
+[CA/cosignature increment](mtc-auth-step.md) was separately operator-validated.
 No commit or push is performed as part of this increment.
 
 ## API and implemented profile

@@ -4,9 +4,9 @@
 
 The user explicitly approved applying the reviewed adapter. Its source and local
 contract tests are installed in the active repository firmware project. The
-selected execution mode remains 7 until the operator changes it. No compilation,
-C test, Docker, serial or board execution has been performed by the agent.
-Mode-8 target acceptance is pending.
+operator confirmed mode 8 on the board on 2026-10-21: 316 checks, zero
+failures and result 0. The agent did not build, flash or operate the board.
+Select the firmware mode manually for each reproduction.
 
 The preceding operator screenshot confirms mode 7 passed all 1,593 credential
 checks with zero failures, result 0, passed 1 and auth_result 0. Its auth, codec
@@ -154,17 +154,18 @@ Instructions can also be displayed manually from the repository root:
 
 This help path returns before opening serial or Docker. Interactive menu tool
 `t` stops its owned bridge and displays the procedure. Numbered TLS menu scenario
-8 remains unavailable; it is distinct from firmware execution mode 8.
+8 runs the validated hybrid standalone network client; it is distinct from
+firmware execution mode 8.
 
-## Remaining validation and rollback
+## Reproduction, additional controls and rollback
 
-After mode 8 passes, rerun the classical five-case X.509 suite and hybrid positive
-case through the new wrappers. Then enable a network client with current UART
-laboratory time and a matching locally supplied server key. Require actual MTC
-selection, authenticated credential, native CertificateVerify, native Finished
-and application data, plus negative CertificateVerify/Finished controls.
-Fragmentation, HRR, timeout/error cleanup, alerts, memory and energy remain
-unvalidated. Do not count an offline adapter PASS as an MTC TLS PASS.
+The operator subsequently passed the classical five-case X.509 suite, hybrid
+X.509, standalone MTC P-256/hybrid and landmark MTC P-256/hybrid through the
+current wrappers. Those real connections provide separate MTC selection,
+authenticated credential, native CertificateVerify/Finished and application
+observations. Dedicated malformed native CertificateVerify/Finished controls,
+fragmentation, HRR, timeout/error cleanup, alerts, memory and energy remain
+separate future work. Do not count an offline adapter PASS alone as a TLS PASS.
 
 Original symlinks and main/menu/docs are preserved under the backup path recorded
 in `mtc-tls-reference.json`. Restore only the affected files to roll back this
@@ -183,8 +184,7 @@ Native CertificateVerify and Finished handling remains unchanged.
 
 After refreshing the project, clean and build Release again. Keep the execution
 mode selected for your intended test; this repair does not change it. The agent
-inspected the source only and did not compile or execute tests. A successful
-operator rebuild and target results are still required.
+inspected the source only and did not compile or execute tests. The later operator mode-8 and network results cover this repaired source.
 
 ## Pre-ClientHello bind repair (2026-10-21)
 
@@ -206,5 +206,5 @@ The expected total remains 316 checks. If it fails, inspect `mtc_tls_case`,
 The operator debugger screenshot at the final mode-8 breakpoint confirms
 `mtc_tls_done=1`, `mtc_tls_passed=1`, `mtc_tls_result=0`,
 `mtc_tls_checks=316`, `mtc_tls_failures=0`, and `mtc_tls_first_failure=0`.
-This supersedes the pending mode-8 status above. It remains an offline result.
+This is an offline result, separate from the later mode-9 TLS runs.
 The next installed increment is [network mode 9](mtc-network-step.md).

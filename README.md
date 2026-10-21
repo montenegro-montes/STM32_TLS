@@ -1,7 +1,7 @@
 # STM32_TLS
 
 wolfSSL client for NUCLEO-L4R5ZI-P, carrying TLS over LPUART1/ST-LINK VCP.
-The current increments add offline MTC validation and standalone and landmark TLS network clients awaiting real-handshake validation.
+The project includes operator-validated offline MTC checks and standalone and landmark TLS network clients for P-256 and SecP256r1MLKEM768.
 
 ## Contents
 
@@ -44,9 +44,10 @@ and cryptographic tests. The Release configuration retains the application
 include paths; Debug has fewer include paths in the original baseline and
 needs review before it is used for these applications.
 
-The operator reported all currently available functional scenarios working on
-2026-10-20. The agent has not built/flashed the firmware or independently
-verified the association between source, selected ELF and board contents.
+The operator completed the ten-phase functional matrix on 2026-10-21. The
+agent has not built/flashed the firmware or independently verified the
+association between source, selected ELF and board contents. See the
+[functional validation record](docs/functional-validation.md) for scope and evidence.
 The operator's debugger capture confirms all 535 offline Merkle checks pass.
 The operator also confirmed all 1,158 proof/entry codec checks and its Merkle
 regression pass. The 109 CA/cosignature checks also passed in the operator's
@@ -78,8 +79,8 @@ A bounded wolfCrypt implementation and offline board self-test are prepared in
 for instructions without opening serial or Docker. Build the repository project
 with `LAB_RUN_TLS13=4` and inspect `mtc_selftest_*` after its final breakpoint.
 See [the increment procedure](docs/mtc-merkle-step.md) for expected values,
-acceptance, regressions and rollback. This is a shared primitive; standalone and landmark network clients are installed
-in modes 9 and 13 for validation.
+acceptance, regressions and rollback. This is a shared primitive used by the validated standalone and landmark
+network clients in modes 9 and 13.
 
 ## Validated increment: MTC proof/entry codec
 
@@ -100,7 +101,8 @@ manually and inspect `mtc_auth_*` after its final breakpoint. No host process or
 Docker image rebuild is needed. `./bin/stm32-lab --mtc-auth-help` and menu option
 `a` show the procedure. See [the CA/cosignature increment](docs/mtc-auth-step.md)
 for trust pins, the explicit offline fixture clock, expected counts and limits.
-This stage does not yet validate a complete MTC server identity or enable TLS.
+Mode 6 alone does not validate a complete MTC server identity or TLS;
+later validated modes cover those separate boundaries.
 
 ## Validated complete standalone server credential
 
@@ -194,7 +196,7 @@ The two port files now include pinned upstream sources through short wrappers;
 the wolfSSL submodule and native CertificateVerify/Finished implementations are preserved.
 No host process is needed. Use `./bin/stm32-lab --mtc-tls-help` or menu tool `t`.
 The operator confirmed mode 8 on the board: 316 checks, zero failures, result 0.
-The selected mode is now 9 for the first real standalone MTC TLS attempt; network validation remains pending.
+The operator also completed the standalone real-TLS tests in mode 9.
 The original [proposal](proposals/mtc-tls-adapter/README.md) is retained as historical review material.
 
 ## Standalone MTC network: mode 9
@@ -206,37 +208,39 @@ key in the source snapshot against the pinned certificate and asks for a path
 only when it cannot find a match. `--server-key` remains an explicit override.
 The repository Release ELF is selected by default. No Docker rebuild is required
 for these host/firmware additions if the existing image has the MTC backend.
-Mode 8 passed on an earlier source snapshot; mode 9, hybrid MTC, landmark
-network operation and energy measurement remain unvalidated. The launcher does not build/flash or infer client PASS from server status.
+The operator validated mode 9 with P-256 and SecP256r1MLKEM768 on the board.
+The launcher does not build/flash or infer client PASS from server status.
+Energy measurement is separate from functional validation.
 
 ## Landmark foundation: offline mode 10
 
 A bounded pinned MTS1 store, exact landmark-ID encoding and entry membership
 checks are prepared. See [the offline procedure](docs/mtc-landmark-step.md).
-Use `./bin/stm32-lab --mtc-landmark-help` or menu tool `l`. Planned acceptance
-is 440 checks plus earlier regressions; no tests have been run by the agent.
-Firmware mode 9 remains selected. This does not enable landmark certificates
-or landmark TLS, and generates no timing/energy results.
+Use `./bin/stm32-lab --mtc-landmark-help` or menu tool `l`. The operator
+confirmed 440 checks and earlier regressions on the board. Mode 10 alone does
+not establish landmark TLS or generate timing/energy results.
 
 ## Complete landmark credential: offline mode 11
 
-The full restricted landmark credential verifier and 1308 planned checks are
-prepared. It shares identity/date/purpose/revocation/key checks with standalone,
+The full restricted landmark credential verifier and its 1308 checks are
+installed. It shares identity/date/purpose/revocation/key checks with standalone,
 then requires exact individual selection and pinned-root membership. See
-[the mode-11 procedure](docs/mtc-landmark-credential-step.md). Source/test acceptance remains pending.
-Rerun mode 8 after this shared-parser extraction before the network attempts.
-Mode 9 remains selected; use `./bin/stm32-lab --phases-help` for the full queue.
-Landmark TLS is prepared in modes 12 and 13; time/energy measurements are pending.
+[the mode-11 procedure](docs/mtc-landmark-credential-step.md). The operator
+confirmed 1308 checks, zero failures, result 0. Modes 8 and 9 were also
+rechecked. Use `./bin/stm32-lab --phases-help` for the completed functional
+sequence. Timing and energy measurements are separate work.
 
 ## Communication and timing evidence
 
 See [capture files, timing boundaries and manual acceptance](docs/communication-evidence.md).
 
 
-## STM32 landmark TLS candidate
+## STM32 landmark TLS: modes 12 and 13
 
 Offline firmware mode 12 checks the landmark TLS adapter. Firmware mode 13
 uses the independently pinned laboratory subtree store and the real TLS 1.3
 client. Numbered menu scenarios 9 and 10 select landmark P-256 and hybrid.
-The target build, network handshake and client verdict are still pending;
-follow [the landmark TLS procedure](docs/mtc-landmark-tls-step.md).
+The operator confirmed mode 12 (11 cases, 206 checks) and both mode-13
+network profiles on the board. Follow [the landmark TLS procedure](docs/mtc-landmark-tls-step.md)
+for reproduction and [the validation record](docs/functional-validation.md)
+for observed results and evidence limits.

@@ -1,13 +1,14 @@
 # UART, TCP and timing evidence
 
-## Installed, awaiting live acceptance
+## Installed and used in operator network runs
 
-The host menu and standalone launcher now require a per-attempt tcpdump capture
+The host menu and standalone launcher require a per-attempt tcpdump capture
 before starting the server or permitting TCP. The bridge records UART and TCP
-bytes automatically. No live capture, Docker, serial access, firmware build or
-board run was performed during implementation. The offline Python tests cover
-raw-byte preservation, malformed/fragmented frames, unavailable capture tools,
-disk-write errors and capture completeness/drop reporting.
+bytes automatically. Four local MTC runs on 2026-10-21 reported complete PCAPs,
+zero kernel drops and finalized bridge evidence. These observations are host
+records, not an independent packet/byte-association audit. The offline Python
+tests cover raw-byte preservation, malformed/fragmented frames, unavailable
+capture tools, disk-write errors and capture completeness/drop reporting.
 
 ## Files
 
@@ -57,7 +58,9 @@ that exits during an attempt invalidates the host run. Forced termination,
 missing final drop summary or nonzero kernel drops leave `complete=false`.
 A zero drop count is one observation, not proof of end-to-end losslessness.
 Existing captures and failed runs are preserved. Do not rerun just to replace
-missing analysis. The startup/shutdown logic still requires live validation.
+missing analysis. The four operator MTC runs exercised orderly capture startup
+and shutdown; byte-level association and failure-path behavior are separate
+analysis tasks.
 
 ## Timing boundaries
 
@@ -74,7 +77,7 @@ Use the same instrumentation configuration for comparisons and characterize
 that overhead before publishing measurements. Crashes/power loss can still
 leave incomplete final writes; files are not fsynced per byte.
 
-Firmware mode 9 now exposes these additional debugger variables:
+Firmware network modes 9 and 13 expose these debugger variables:
 
 - `mtc_net_phase_elapsed_ms[12]`: inclusive HAL tick duration by existing stage.
 - `mtc_net_phase_observed_mask`: bit i indicates that phase i was observed.
