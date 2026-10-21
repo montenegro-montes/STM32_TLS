@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "status": "prepared, not installed or executed",
+  "profile": "local Plants-07/TAI-04 standalone P-256 authentication, two configured signers",
+  "source_snapshot": "browser-server-mtc-example-com-ecdsa-p256-n16-20261016T141813.557652Z-9192643f",
+  "expected_dns": "server.mtc.example.com",
+  "server_credential_id": "32473.101",
+  "server_serial": 281474976710656,
+  "server_certificate_sha256_der": "354d21888a0b70cd08bdf2c00a5dd143dd2375d593874d0076fbcec81350d4b7",
+  "server_certificate_sha256_pem": "e7ef0529ff79644193e8a050f03595ee1f28f9adf984865054819d9b3ce90c97",
+  "server_spki_sha256": "a5612de23aa26895a0fdc4216fd9fa8553bdd9258e8df80849462c83f0d43151",
+  "root_pin_sha256": "72071f084ad26ec572d8943e9ae8884f754ecc0f28bcd11056205e61052f98a3",
+  "authority_pin_sha256": "09aa459de74ff44242e265e997f9a56439d4d2b844515130b9a219313a240d1d",
+  "validity_utc_epoch": {
+    "representation_root": [
+      1792160294,
+      2107520294
+    ],
+    "mtc_ca": [
+      1792160294,
+      2107520294
+    ],
+    "server": [
+      1792160294,
+      1794752294
+    ]
+  },
+  "valid_from": 1792160294,
+  "valid_until": 1794752294,
+  "firmware_material_sha256": "74f70637d8303c3d29198ab770baf39ab7501d1a839d52861332a8134d560466",
+  "source_files_sha256": {
+    "docs/mtc-auth-vectors.json": "85998671b8f867a6d4cc8b32374442e5d2543ea8fc1c1034289fda82ceeae675",
+    "host/mtc_fixtures/codec/manifest.json": "cc930fb428a3a6b96223bf84b59f0ebecb87bd7e93ecfd3264b9658327b08958"
+  },
+  "private_key_copied": false,
+  "historical_test_clock_used": false,
+  "network_or_target_test_executed": false
+}

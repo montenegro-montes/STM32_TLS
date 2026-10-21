@@ -1,0 +1,52 @@
+{
+  "status": "prepared-not-installed",
+  "scope": "future standalone real TLS network client, not landmark",
+  "prerequisite": "mode 8 target acceptance and current classical/hybrid regression",
+  "proposed_firmware_mode": 9,
+  "active_mode_changed": false,
+  "active_code_changed": false,
+  "network_or_c_tests_executed": false,
+  "private_keys_read_or_copied": false,
+  "active_inputs_sha256": {
+    "firmware/wolfSSL_TLS13/Core/Src/main.c": "36277c66792fdde7978c385456c413532275c6bd83e830c1828ea3ad34ff9fdc",
+    "host/scenario_menu.py": "1c981832fe1c985ff3276519019d83c6b2c8988e5655d2d1983e05225e57a7ff",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/tls.c": "096c01f4c19f03d7bfdc4605a1a25787092a28439a27bd9cb1e671a178e024bb",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/tls13.c": "6f51d0045629620b038287694e04bce9cd3fd3c12630be0cb67feef70f34e5ad",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c": "c60b36235ec905622e002a1ad484535a715dbb03d493cc1b40e515402b9ff2b0",
+    "firmware/wolfSSL_TLS13/mtc_core/test_mtc_tls.c": "e5c08a0ee61f0aaaf36fdef900a0db7e81f24530dc6f1819b2b7f1eee9bd3a59"
+  },
+  "candidate_files_sha256": {
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.c": "fd3a419e15154a1194200f67c3e2cbf392f2adff4df1e8c0499230a400d5b799",
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.h": "7866b2b8815fa5344d476aceb759d5d88c884f72e10ef1dffea6f2f07a20492d",
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_network_fixture.c": "77f981931bb283eb83ecbc6fa9ce384209e9483977db9342df5ed3cc2abe28a1",
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_network_fixture.h": "74f70637d8303c3d29198ab770baf39ab7501d1a839d52861332a8134d560466",
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_network_native.c": "cae42b59a7052ac21fc4910c56d50c904f0fc2c0ec63ef9b89b9b20262b6d452",
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_network_native.h": "834fcb4f454656e3c6b3b64ef725d3c6d50c24f2030b9753c8dd20fb752e0ef6",
+    "files/host/mtc_network/manifest.json": "784b9987df896023e29b420c3cefeed0099a83f75c25b49e0b164f865d305474",
+    "files/host/mtc_network/server.pem": "e7ef0529ff79644193e8a050f03595ee1f28f9adf984865054819d9b3ce90c97",
+    "files/host/mtc_network_run.py": "047cf5509bc0bb03a43f7dc47767203b4eb5f01e9f97890ac32523226abf64d3",
+    "inputs/authority.mca2": "09aa459de74ff44242e265e997f9a56439d4d2b844515130b9a219313a240d1d",
+    "inputs/ca.der": "f56c9d1ef35f53baf702ec7e1d12f34ad0f9b5cc3cc68b695d196c4600345c1c",
+    "inputs/provenance.json": "c810e8e624ab6f3077a9a935295f76b20a7d1fe838cc376cced35ae327554fc4",
+    "inputs/root.pem": "8bfdc09b7395e3ba6ef1950e03707f80707a9daf7127678a5c9bf71689b845f9",
+    "inputs/server.der": "354d21888a0b70cd08bdf2c00a5dd143dd2375d593874d0076fbcec81350d4b7",
+    "tools/generate_public_material.py": "3c1b5df4df67bd8f065e520c7fcaba09b6104f0c7d9a2655153eb3a54b3a2a90"
+  },
+  "main_patch_sha256": "db6c7a819e9eb3823f8263d5fce45fff2fdb2b3a529cf81452793ee4debc75a7",
+  "note": "Hashes describe prepared disk sources and data, not compiler or target validation.",
+  "documentation_sha256": {
+    "README.md": "e5e1b8a49058cca3a70d29f039b026e3d3eecd262a4db62cd036f200558313fa",
+    "validation-plan.md": "b541387d57df7723f0656d27b4f1bc5573c6fb93176183ac7db6c9c84013a9d5"
+  },
+  "scope_note": "Active firmware/menu/wrappers untouched; pending mode-8 acceptance is not asserted by this package.",
+  "active_inputs_at_final_read_sha256": {
+    "firmware/wolfSSL_TLS13/Core/Src/main.c": "36277c66792fdde7978c385456c413532275c6bd83e830c1828ea3ad34ff9fdc",
+    "host/scenario_menu.py": "1c981832fe1c985ff3276519019d83c6b2c8988e5655d2d1983e05225e57a7ff",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/tls.c": "096c01f4c19f03d7bfdc4605a1a25787092a28439a27bd9cb1e671a178e024bb",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/tls13.c": "6f51d0045629620b038287694e04bce9cd3fd3c12630be0cb67feef70f34e5ad",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c": "c60b36235ec905622e002a1ad484535a715dbb03d493cc1b40e515402b9ff2b0",
+    "firmware/wolfSSL_TLS13/mtc_core/test_mtc_tls.c": "e5c08a0ee61f0aaaf36fdef900a0db7e81f24530dc6f1819b2b7f1eee9bd3a59"
+  },
+  "changed_active_inputs_during_preparation": [],
+  "active_tree_note": "No active source was written by this package preparation; source snapshots may change through other workspace activity. Reconcile the preview before applying."
+}

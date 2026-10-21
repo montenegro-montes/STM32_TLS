@@ -1,0 +1,32 @@
+--- a/firmware/wolfSSL_TLS13/Core/Src/main.c
++++ b/firmware/wolfSSL_TLS13/Core/Src/main.c
+@@ -30,13 +30,14 @@
+ #include "test_mtc_auth.h"
+ #include "test_mtc_credential.h"
+ #include "test_mtc_tls.h"
++#include "mtc_network_client.h"
+ /* USER CODE END Includes */
+ /* Private typedef -----------------------------------------------------------*/
+ /* USER CODE BEGIN PTD */
+ /* USER CODE END PTD */
+ /* Private define ------------------------------------------------------------*/
+ /* USER CODE BEGIN PD */
+-/* 8 = offline TLS adapter contract;
++/* 9 = standalone TLS network candidate; 8 = offline TLS adapter contract;
+  * 7 = offline standalone credential; 6 = offline MTC CA/cosignatures;
+  * 5 = offline MTC codec;
+  * 4 = offline MTC Merkle;
+@@ -87,7 +88,12 @@
+   MX_RNG_Init();
+   MX_LPUART1_UART_Init();
+   /* USER CODE BEGIN 2 */
+-#if LAB_RUN_TLS13 == 8
++#if LAB_RUN_TLS13 == 9
++  HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
++  HAL_NVIC_EnableIRQ(LPUART1_IRQn);
++  (void)mtc_network_fixture_run(&hlpuart1, MTC_NETWORK_P256);
++  __NOP(); /* Breakpoint: inspect mtc_net_*; change group explicitly for hybrid. */
++#elif LAB_RUN_TLS13 == 8
+   (void)test_mtc_tls_run();
+   __NOP(); /* Breakpoint: adapter contract only, no TLS handshake. */
+ #elif LAB_RUN_TLS13 == 7

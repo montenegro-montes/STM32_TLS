@@ -1,0 +1,49 @@
+{
+  "status": "APPLIED after explicit user approval; target validation pending",
+  "wolfssl_commit": "af7c4e356a82c6074a4446ff6513596b557ecdc1",
+  "agent_executed_builds_or_tests": false,
+  "planned_mode": 8,
+  "planned_checks": 316,
+  "planned_cases": 19,
+  "target_result": null,
+  "observed_prior_mode7": {
+    "source": "Operator debugger screenshot",
+    "done": 1,
+    "passed": 1,
+    "result": 0,
+    "checks": 1593,
+    "failures": 0,
+    "auth_result": 0
+  },
+  "native_inputs_sha256": {
+    "third_party/wolfssl/src/tls.c": "56ad5c73be1614dacef155f0445046c98ad017b867a4260d89038f4c496f09eb",
+    "third_party/wolfssl/src/tls13.c": "6d7c976141c9924cd7b70bd7bcc89c563cdbb87f53616af79f55a7a798e0f997",
+    "third_party/wolfssl/src/internal.c": "be5d4a1871adb582bec8ef6fcf9f5141a3793d8f9a3431e452321943d5f54f5b",
+    "third_party/wolfssl/wolfssl/internal.h": "bcc8562b171167fbb2bd4c3ead70a61e15f0e956dec5a1fa1be508da58b215fc"
+  },
+  "proposed_files_sha256": {
+    "files/firmware/wolfSSL_TLS13/Core/Src/main.c": "5fd5d0302dc39b4f3e48d5a652fd0d526607078563ec0ca22a29f6fd08fd2f57",
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_tls.h": "58c45d7c70dd901641c2cd0ed7ac2719ed1b7f9b92567018de5895f525b39b2e",
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c": "f41e506d6960d3b6b98d4f044d8c593d01ee6e025ecc119dc16672585e180935",
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.h": "fabd55cd9ef2bb8d30fec8e29949377ea278ee8fd8bbcb706057e5bdf99ee7b8",
+    "files/firmware/wolfSSL_TLS13/mtc_core/mtc_tls_vectors.h": "e57c7388ec487a259f38d69d43621dbe2d55007d6fd95da585ae47fe773a477d",
+    "files/firmware/wolfSSL_TLS13/mtc_core/test_mtc_tls.c": "4fbf81be44d64f8a42b36aba5fdc5cf0d92e020b2bb005cb73288a4de46d36c8",
+    "files/firmware/wolfSSL_TLS13/mtc_core/test_mtc_tls.h": "ed23a2d910f9a03c0f208d7f19547312ec95367c2a5815f8844a3fcc66904d3c",
+    "files/firmware/wolfSSL_TLS13/wolfcrypt_port/tls.c": "55b3032d8cecdec53207235c05ab071f1ef5b2ac09d2160c776a457fbc5ca56d",
+    "files/firmware/wolfSSL_TLS13/wolfcrypt_port/tls13.c": "beb4966d6cd3f7bd8224cc13d648b79cfee43cc5957682d0745af62790c6b8c7"
+  },
+  "approval": "User: si acepto",
+  "backup": "/Users/joseantoniomontenegromontes/STM32CubeIDE/STM32_TLS/backups/mtc-tls-approved-1792526740828722000",
+  "active_files_sha256": {
+    "firmware/wolfSSL_TLS13/Core/Src/main.c": "4289fa0b1a04a0bac2726f78a3aa535c0834d6fd424dd79df09f35d9b6398b99",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls.h": "58c45d7c70dd901641c2cd0ed7ac2719ed1b7f9b92567018de5895f525b39b2e",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c": "c60b36235ec905622e002a1ad484535a715dbb03d493cc1b40e515402b9ff2b0",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.h": "fabd55cd9ef2bb8d30fec8e29949377ea278ee8fd8bbcb706057e5bdf99ee7b8",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_vectors.h": "e57c7388ec487a259f38d69d43621dbe2d55007d6fd95da585ae47fe773a477d",
+    "firmware/wolfSSL_TLS13/mtc_core/test_mtc_tls.c": "e5c08a0ee61f0aaaf36fdef900a0db7e81f24530dc6f1819b2b7f1eee9bd3a59",
+    "firmware/wolfSSL_TLS13/mtc_core/test_mtc_tls.h": "ed23a2d910f9a03c0f208d7f19547312ec95367c2a5815f8844a3fcc66904d3c",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/tls.c": "096c01f4c19f03d7bfdc4605a1a25787092a28439a27bd9cb1e671a178e024bb",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/tls13.c": "6f51d0045629620b038287694e04bce9cd3fd3c12630be0cb67feef70f34e5ad"
+  },
+  "application_note": "The two internal-library port files include libwolfssl_sources.h first, as required by the pinned source inclusion contract."
+}

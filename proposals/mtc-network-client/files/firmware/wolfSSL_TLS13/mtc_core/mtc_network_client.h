@@ -1,0 +1,48 @@
+#ifndef STM32_MTC_NETWORK_CLIENT_H
+#define STM32_MTC_NETWORK_CLIENT_H
+#include "main.h"
+#include "mtc_tls.h"
+
+typedef enum { MTC_NETWORK_P256 = 1, MTC_NETWORK_HYBRID = 2 } MtcNetworkGroup;
+typedef struct {
+    MtcSlice representation_root, ca_certificate, authority_config;
+    const MtcTrustPins *pins;
+    const MtcCredentialPolicy *policy;
+    const char *expected_dns;
+    size_t expected_dns_len;
+    MtcNetworkGroup group;
+    uint32_t phase_timeout_ms;
+} MtcNetworkConfig;
+
+#define MTC_NETWORK_ERR_ARGUMENT (-15001)
+#define MTC_NETWORK_ERR_NATIVE (-15002)
+#define MTC_NETWORK_ERR_TIMEOUT (-15003)
+#define MTC_NETWORK_ERR_UART (-15004)
+#define MTC_NETWORK_ERR_GROUP (-15005)
+#define MTC_NETWORK_ERR_HANDSHAKE (-15006)
+#define MTC_NETWORK_ERR_APPLICATION (-15007)
+#define MTC_NETWORK_ERR_CLEANUP (-15008)
+#define MTC_NETWORK_ERR_DISABLED (-15009)
+
+extern volatile uint32_t mtc_net_done, mtc_net_passed, mtc_net_stage, mtc_net_failure_stage;
+extern volatile uint32_t mtc_net_handshake_ok, mtc_net_credential_ok, mtc_net_application_ok;
+extern volatile uint32_t mtc_net_group_ok, mtc_net_close_ok, mtc_net_cleanup_ok;
+extern volatile uint32_t mtc_net_offered, mtc_net_available, mtc_net_signer_mask;
+extern volatile uint32_t mtc_net_native_certverify_ok, mtc_net_native_finished_state_ok;
+extern volatile uint32_t mtc_net_requested_group, mtc_net_negotiated_group;
+extern volatile uint32_t mtc_net_rx_fault, mtc_net_overflow_count, mtc_net_framing_errors;
+extern volatile uint64_t mtc_net_serial;
+extern volatile int mtc_net_result, mtc_net_native_error, mtc_net_time_result;
+extern volatile int mtc_net_authority_result, mtc_net_adapter_result, mtc_net_cleanup_result;
+extern char mtc_net_version[24], mtc_net_cipher[80], mtc_net_curve[48];
+
+/* Candidate, not installed or run. Single foreground invocation; never invoke
+ * from an ISR. Inputs/policy/pins are independently provisioned, immutable and
+ * disjoint from working storage for the whole invocation. Uses the existing
+ * global lab_uart, so no other UART TLS test may run concurrently.
+ * Bootstrap inherits the existing indefinite HELLO/TIME wait. Phase deadlines
+ * after bootstrap are cooperative; they do not preempt crypto or native calls.
+ * No UART printf, historical clock fallback, verification bypass or metrics. */
+int mtc_network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config);
+int mtc_network_fixture_run(UART_HandleTypeDef *uart, MtcNetworkGroup group);
+#endif
