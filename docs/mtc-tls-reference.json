@@ -1,0 +1,79 @@
+{
+  "status": "Mode 8 passed on operator target; real TLS validation pending",
+  "wolfssl_commit": "af7c4e356a82c6074a4446ff6513596b557ecdc1",
+  "mode": 8,
+  "expected_cases": 19,
+  "expected_checks": 316,
+  "target_result": {
+    "source": "Operator debugger screenshot supplied in chat on 2026-10-21",
+    "done": 1,
+    "passed": 1,
+    "result": 0,
+    "checks": 316,
+    "failures": 0,
+    "first_failure": 0,
+    "agent_executed": false
+  },
+  "agent_executed_builds_or_tests": false,
+  "approval": "User: si acepto",
+  "backup": "/Users/joseantoniomontenegromontes/STM32CubeIDE/STM32_TLS/backups/mtc-tls-approved-1792526740828722000",
+  "source_hashes": {
+    "firmware/wolfSSL_TLS13/Core/Src/main.c": "4289fa0b1a04a0bac2726f78a3aa535c0834d6fd424dd79df09f35d9b6398b99",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls.h": "58c45d7c70dd901641c2cd0ed7ac2719ed1b7f9b92567018de5895f525b39b2e",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c": "56f99b1a7f629479eac6d2ede1e189bf8edc48f6ca3004a3d99e56176358beec",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.h": "fabd55cd9ef2bb8d30fec8e29949377ea278ee8fd8bbcb706057e5bdf99ee7b8",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_vectors.h": "e57c7388ec487a259f38d69d43621dbe2d55007d6fd95da585ae47fe773a477d",
+    "firmware/wolfSSL_TLS13/mtc_core/test_mtc_tls.c": "e5c08a0ee61f0aaaf36fdef900a0db7e81f24530dc6f1819b2b7f1eee9bd3a59",
+    "firmware/wolfSSL_TLS13/mtc_core/test_mtc_tls.h": "ed23a2d910f9a03c0f208d7f19547312ec95367c2a5815f8844a3fcc66904d3c",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/tls.c": "096c01f4c19f03d7bfdc4605a1a25787092a28439a27bd9cb1e671a178e024bb",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/tls13.c": "6f51d0045629620b038287694e04bce9cd3fd3c12630be0cb67feef70f34e5ad"
+  },
+  "native_inputs_sha256": {
+    "third_party/wolfssl/src/tls.c": "56ad5c73be1614dacef155f0445046c98ad017b867a4260d89038f4c496f09eb",
+    "third_party/wolfssl/src/tls13.c": "6d7c976141c9924cd7b70bd7bcc89c563cdbb87f53616af79f55a7a798e0f997",
+    "third_party/wolfssl/src/internal.c": "be5d4a1871adb582bec8ef6fcf9f5141a3793d8f9a3431e452321943d5f54f5b",
+    "third_party/wolfssl/wolfssl/internal.h": "bcc8562b171167fbb2bd4c3ead70a61e15f0e956dec5a1fa1be508da58b215fc"
+  },
+  "prior_mode7": {
+    "source": "Operator debugger screenshot",
+    "done": 1,
+    "passed": 1,
+    "result": 0,
+    "checks": 1593,
+    "failures": 0,
+    "auth_result": 0
+  },
+  "application_note": "The two internal-library port files include libwolfssl_sources.h first, as required by the pinned source inclusion contract.",
+  "build_repairs": [
+    {
+      "date": "2026-10-21",
+      "reason": "Operator Release build failed: WOLFSSL has no member peerVerifyRet.",
+      "change": "Guard optional peerVerifyRet access with the same OPENSSL_EXTRA, OPENSSL_EXTRA_X509_SMALL or OPENSSL_ALL condition as pinned internal.h.",
+      "source": "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c",
+      "previous_sha256": "c60b36235ec905622e002a1ad484535a715dbb03d493cc1b40e515402b9ff2b0",
+      "backup": "/Users/joseantoniomontenegromontes/STM32CubeIDE/STM32_TLS/backups/mtc-tls-build-fix-1792566996185673000",
+      "validation": "Source inspection only; no compilation or tests executed by agent."
+    }
+  ],
+  "runtime_repairs": [
+    {
+      "date": "2026-10-21",
+      "operator_evidence": {
+        "mode": 8,
+        "done": 1,
+        "passed": 0,
+        "result": -14900,
+        "checks": 8,
+        "failures": 1,
+        "first_failure": 8,
+        "credential_checks": 1593,
+        "credential_failures": 0
+      },
+      "cause": "Check 8 binds a fresh wolfSSL_new object, whose negotiated tls1_3 flag has not been set.",
+      "change": "Validate exact configured TLS 1.3 major/minor version instead of the negotiated flag; retain remaining compatibility and verification checks.",
+      "previous_sha256": "6249600298bea9c04a9ef05670fe5bc09133ffc28e296ff1cb6ca0526f6faa77",
+      "backup": "/Users/joseantoniomontenegromontes/STM32CubeIDE/STM32_TLS/backups/mtc-tls-bind-fix-1792567911892369000",
+      "validation": "Source inspection only. Operator rebuild and mode-8 rerun pending."
+    }
+  ]
+}

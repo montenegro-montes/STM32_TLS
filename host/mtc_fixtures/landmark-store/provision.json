@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "scope": "TEST ONLY: one pinned subtree, not a validated RP update or full landmark cover",
+  "ca_id": "32473.101",
+  "log_number": 1,
+  "retained_landmark": 1,
+  "valid_from": 1792246694,
+  "valid_until": 1792256694,
+  "interval": [
+    0,
+    8
+  ],
+  "mts1_sha256": "ebfe74c17babcc83ab1b8f9c75da98596fe729aa0d1f854b1fb7998fc277ec8e",
+  "root_source": "cv0_root in firmware/wolfSSL_TLS13/mtc_core/mtc_credential_vectors.h",
+  "root_sha256": "d85608259a0ecea526f5ae4b4265d4d2cc78fcf1d01ce90dc72652b949a62cfd",
+  "network_use": false
+}

@@ -1,0 +1,30 @@
+{
+  "scope": "Source provenance and operator debugger reports, not flashed-byte attestation",
+  "prior_operator_results": {
+    "merkle_checks": 535,
+    "codec_checks": 1158,
+    "failures": 0
+  },
+  "new_auth_target_result": {
+    "source": "operator debugger capture",
+    "done": 1,
+    "passed": 1,
+    "result": 0,
+    "checks": 109,
+    "failures": 0,
+    "codec_result": 0
+  },
+  "expected_checks": 109,
+  "agent_executed_builds_or_C_tests": false,
+  "codec_source_sha256": {
+    "mtc_merkle.c": "5926296b7fe078d6156e9255239fff0c7356c7e12eb31560df62f7440131669e",
+    "mtc_merkle.h": "713138152c59cdd580ef5d520765f3581e7f82295defe18943feb2a6dfe9fe3b",
+    "mtc_codec.c": "e81182a9f8c6fea7160ea296620914102936704d25636e95e0d7a7cc5e42d653",
+    "mtc_codec.h": "5787e6d930f199eb62565a91771dea9eb9058f9d35f5bb1c179b8deb0da93bf6"
+  },
+  "mt_oracle_sources_sha256": {
+    "src/mtc/mtc.c": "70e44ccc6ac404ad4db616b506e7f54c21d25e90fd388f9a06159be7ff65ffa2",
+    "src/mtc/core.py": "43dc610ee7c8b77ece25a621ddadb621389e80d5f63ee618d99e68954df3bc93",
+    "src/mtc/config_formats.py": "031270e80227ec7b38cc9bae87edd75a02294ef784055f061f0da6c746e3634b"
+  }
+}

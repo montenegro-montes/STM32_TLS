@@ -21,6 +21,8 @@ import uuid
 
 from prepare_run import atomic_text, find_elf_candidates
 from session_control import SessionControl
+from landmark_phase_help import phase_instructions, mtc_landmark_credential_instructions, mtc_landmark_tls_instructions
+from evidence import PacketCapture, stamp
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = [
@@ -30,10 +32,10 @@ SCENARIOS = [
     ('Classical X.509: expired', 'x509', 'P-256', 'expired', 'TLS_VERIFY_EXPIRED', 3),
     ('Classical X.509: not yet valid', 'x509', 'P-256', 'future', 'TLS_VERIFY_FUTURE', 4),
     ('Hybrid X.509: valid', 'x509', 'SecP256r1MLKEM768', 'valid', None, None),
-    ('MTC standalone / P-256 [not implemented on STM32]', 'mtc-standalone', 'P-256', 'valid', None, None),
-    ('MTC standalone / hybrid [not implemented on STM32]', 'mtc-standalone', 'SecP256r1MLKEM768', 'valid', None, None),
-    ('MTC landmark / P-256 [not implemented on STM32]', 'mtc-landmark', 'P-256', 'valid', None, None),
-    ('MTC landmark / hybrid [not implemented on STM32]', 'mtc-landmark', 'SecP256r1MLKEM768', 'valid', None, None),
+    ('MTC standalone / P-256 [mode 9, first network validation]', 'mtc-standalone', 'P-256', 'valid', None, None),
+    ('MTC standalone / hybrid [mode 9, pending network validation]', 'mtc-standalone', 'SecP256r1MLKEM768', 'valid', None, None),
+    ('MTC landmark / P-256 [mode 13, pending network validation]', 'mtc-landmark', 'P-256', 'valid', None, None),
+    ('MTC landmark / hybrid [mode 13, pending network validation]', 'mtc-landmark', 'SecP256r1MLKEM768', 'valid', None, None),
 ]
 
 
@@ -149,6 +151,7 @@ class Bridge:
     def __init__(self, session, args):
         self.session, self.args = session, args
         self.process = self.reader = self.port = self.log_path = None
+        self.evidence_dir = None
         self.last_status = 'Not started'
         self.control = SessionControl(session / 'tcp-session.json')
         self.state_lock = threading.Lock()
@@ -180,6 +183,7 @@ class Bridge:
         self.process = self.reader = None
         with self.state_lock:
             self.state['serial_ready'] = False
+        self.last_status = 'Stopped'
 
     def start(self, port):
         self.stop()
@@ -190,10 +194,13 @@ class Bridge:
         ready = threading.Event()
         self.log_path = self.session / f'bridge-{time.time_ns()}.log'
         log_path = self.log_path
+        evidence_dir = self.session / (self.log_path.stem + '-evidence')
+        self.evidence_dir = evidence_dir
         command = [sys.executable, '-u', str(ROOT / 'host/uart_tcp_bridge.py'),
                    '--port', port, '--baud', str(self.args.baud),
                    '--host', '127.0.0.1', '--tcp-port', '4443',
-                   '--session-gate', str(self.control.path)]
+                   '--session-gate', str(self.control.path),
+                   '--evidence-dir', str(evidence_dir)]
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True,
                                    errors='replace', start_new_session=True)
@@ -265,9 +272,8 @@ def instructions(scenario):
     title, case, group, credential, macro, value = scenario
     section('SELECTED SCENARIO: ' + title)
     if case != 'x509':
-        print('  NOT AVAILABLE: this MTC client path is not implemented on STM32.')
-        print('  Required: client implementation, authenticated trust, matching fixtures.')
-        print('  No server will be started.')
+        print('  Use the dedicated MTC launcher from numbered scenarios 7-10.')
+        print('  This X.509 runner cannot start an MTC server.')
         return False
     section('1/4  CLIENT CONFIGURATION')
     print('  File to edit in the project you build and flash:\n')
@@ -344,11 +350,16 @@ def choose_elf():
 def execute_attempt(command, name, attempt_id, index, args, session, bridge, results):
     log_path = session / (attempt_id + '-console.log')
     record_path = session / (attempt_id + '-host.json')
+    session.chmod(0o700)
+    capture = PacketCapture(session, attempt_id)
     record = {'attempt_id': attempt_id, 'attempt_index': index,
               'started_utc': datetime.now(timezone.utc).isoformat(),
               'started_monotonic': time.monotonic(), 'command': command,
               'outcome': 'starting', 'server_exit_code': None,
-              'confirmed_boot_id': None, 'client_verdict': None}
+              'confirmed_boot_id': None, 'client_verdict': None,
+              'started_clock': stamp(), 'target_compute_time_ns': None,
+              'target_phase_timing': None,
+              'bridge_evidence': str(bridge.evidence_dir) if bridge.evidence_dir else None}
     deadline = record['started_monotonic'] + args.attempt_timeout
     messages = queue.Queue()
     process = reader = None
@@ -377,12 +388,14 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
     granted = False
     eof = False
     try:
+        capture.start()
         process = subprocess.Popen(command, cwd=ROOT, start_new_session=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, errors='replace')
         reader = threading.Thread(target=read_server, args=(process,), daemon=True)
         reader.start()
         while True:
+            capture.check()
             while True:
                 try:
                     kind, line, observed = messages.get_nowait()
@@ -488,6 +501,20 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
         if reader is not None:
             reader.join(timeout=3)
             record['console_log_complete'] = not reader.is_alive()
+        # Finalize raw UART before stopping PCAP, so connection teardown is covered.
+        bridge.stop()
+        evidence_manifest = (Path(record['bridge_evidence']) / 'manifest.json'
+                             if record['bridge_evidence'] else None)
+        record['bridge_evidence_finalized'] = bool(evidence_manifest and evidence_manifest.is_file())
+        record['pcap'] = capture.stop()
+        if not record['bridge_evidence_finalized'] and record['outcome'] == 'server_completed':
+            record['outcome'] = 'capture_incomplete'
+        if not record['pcap']['complete'] and record['outcome'] == 'server_completed':
+            record['outcome'] = 'capture_incomplete'
+        record['finished_clock'] = stamp()
+        record['host_attempt_elapsed_ns'] = (record['finished_clock']['monotonic_ns'] -
+                                             record['started_clock']['monotonic_ns'])
+        record['host_timing_scope'] = 'Includes setup, operator wait, transport and cleanup; not STM32 compute'
         record['finished_utc'] = datetime.now(timezone.utc).isoformat()
         record['bridge_events'] = bridge.attempt_events(attempt_id)
         if record['outcome'] == 'server_completed':
@@ -570,7 +597,7 @@ def run_scenario(scenario, args, session, bridge, list_ports):
                    name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
                    for name in ('bin/stm32-lab', 'host/scenario_menu.py',
                                 'host/uart_tcp_bridge.py', 'host/uart_frames.py',
-                                'host/session_control.py', 'host/prepare_run.py')}}
+                                'host/session_control.py', 'host/prepare_run.py', 'host/evidence.py')}}
     section('4/4  SERVER EXECUTION')
     print('  Each repetition uses a separate single-connection server.')
     print('  At SERVER READY, RESET once, let the new boot run, then confirm Enter.')
@@ -613,8 +640,236 @@ def run_scenario(scenario, args, session, bridge, list_ports):
     ask('\n  [Enter] Return to scenarios: ')
 
 
+def mtc_merkle_instructions():
+    section('MTC MERKLE CORE - offline STM32 test, no TLS server')
+    field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
+    print('  The original sibling project does not contain these new modules.')
+    print('  In repository Core/Src/main.c, set:')
+    print('    #define LAB_RUN_TLS13 4')
+    print('  Refresh/reopen the repository project in CubeIDE; build Release and flash.')
+    print('  Set a breakpoint on the __NOP() immediately after test_mtc_merkle_run().')
+    print('  Reset/resume once. No SERVER READY or Enter permission is used in mode 4.')
+    print('  Read these expected results at the final breakpoint; do not assign them:')
+    metadata = json.loads((ROOT / 'docs/mtc-merkle-vectors.json').read_text())
+    for label, value in (('mtc_selftest_done', 1), ('mtc_selftest_passed', 1),
+                         ('mtc_selftest_result', 0), ('mtc_selftest_failures', 0),
+                         ('mtc_selftest_first_failure', 0),
+                         ('mtc_selftest_checks', metadata['expected_checks']),
+                         ('mtc_selftest_expected_checks', metadata['expected_checks'])):
+        print(f'    {label:<30} = {value}')
+    print('  On failure, record first_failure, expected and actual before resetting.')
+    print('  expected/actual remain -999 when no comparison failed; this is normal.')
+    print('  This checks a shared Merkle primitive, not standalone/landmark TLS support.')
+    print('  It acquires no timing, peak-memory or energy samples.')
+    field('Detailed procedure', ROOT / 'docs/mtc-merkle-step.md')
+
+
+
+def mtc_codec_instructions():
+    section('MTC PROOF/ENTRY CODEC - offline STM32 test, no host server')
+    field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
+    print('  Refresh the repository project in CubeIDE to discover the new mtc_core files.')
+    print('  In Core/Src/main.c, set: #define LAB_RUN_TLS13 5')
+    print('  Build Release, flash, and break at __NOP() after test_mtc_codec_run().')
+    print('  Reset/resume once. No Docker, bridge or SERVER READY permission is used.')
+    print('  Mode 5 first reruns the existing Merkle regression, then the codec checks.')
+    print('  Expected debugger results only; do not assign these values:')
+    metadata = json.loads((ROOT / 'docs/mtc-codec-vectors.json').read_text())
+    for label, value in (('mtc_codec_done', 1), ('mtc_codec_passed', 1),
+                         ('mtc_codec_result', 0), ('mtc_codec_failures', 0),
+                         ('mtc_codec_checks', metadata['expected_checks']),
+                         ('mtc_codec_expected_checks', metadata['expected_checks']),
+                         ('mtc_codec_merkle_result', 0),
+                         ('mtc_selftest_passed', 1), ('mtc_selftest_checks', 535)):
+        print(f'    {label:<32} = {value}')
+    print('  On failure, also save:')
+    for name in ('mtc_codec_first_failure', 'mtc_codec_expected', 'mtc_codec_actual',
+                 'mtc_codec_failure_phase', 'mtc_codec_failure_vector', 'mtc_codec_failure_offset'):
+        print('    ' + name)
+    print('  These checks do not authenticate cosignatures/CA or enable MTC TLS.')
+    field('Detailed procedure', ROOT / 'docs/mtc-codec-step.md')
+
+
+
+def mtc_auth_instructions():
+    section('MTC CA AND COSIGNATURES - offline STM32 test')
+    field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
+    print('  Refresh the project; set #define LAB_RUN_TLS13 6 in Core/Src/main.c.')
+    print('  Build Release, flash, and break at __NOP() after test_mtc_auth_run().')
+    print('  Reset/resume once. No host process, Docker or bridge is needed.')
+    print('  The test uses an explicit fixture clock, including rejection tests outside validity.')
+    print('  Expected debugger results only; do not assign these values:')
+    metadata = json.loads((ROOT / 'docs/mtc-auth-vectors.json').read_text())
+    for label, value in (('mtc_auth_done', 1), ('mtc_auth_passed', 1),
+                         ('mtc_auth_result', 0), ('mtc_auth_checks', metadata['expected_checks']),
+                         ('mtc_auth_failures', 0), ('mtc_auth_codec_result', 0),
+                         ('mtc_codec_checks', 1158), ('mtc_codec_passed', 1),
+                         ('mtc_selftest_checks', 535), ('mtc_selftest_passed', 1)):
+        print(f'    {label:<30} = {value}')
+    field('Fixture test epoch', metadata['test_epoch'])
+    print('  On failure, save mtc_auth_first_failure, mtc_auth_expected, mtc_auth_actual,')
+    print('  mtc_auth_failure_phase and mtc_auth_failure_vector before resetting.')
+    print('  This authenticates CA/policy and subtree signatures, not a TLS peer identity.')
+    field('Detailed procedure', ROOT / 'docs/mtc-auth-step.md')
+
+
+
+def mtc_credential_instructions():
+    section('STANDALONE SERVER CREDENTIAL - offline STM32 test')
+    field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
+    print('  Refresh the project; set #define LAB_RUN_TLS13 7 in Core/Src/main.c.')
+    print('  tls_verify_case is unused in this mode.')
+    print('  Build Release, flash, and break at __NOP() after test_mtc_credential_run().')
+    print('  Reset/resume once. No host process, Docker, bridge or Enter permission is needed.')
+    print('  Firmware mode 7 is offline; menu scenario 7 uses network firmware mode 9.')
+    print('  The test uses explicit fixture time and an explicit local revocation policy.')
+    print('  Expected debugger results only; do not assign these values:')
+    metadata = json.loads((ROOT / 'docs/mtc-credential-vectors.json').read_text())
+    for label, value in (('mtc_cred_done', 1), ('mtc_cred_passed', 1),
+                         ('mtc_cred_result', 0), ('mtc_cred_checks', metadata['expected_checks']),
+                         ('mtc_cred_failures', 0), ('mtc_cred_auth_result', 0),
+                         ('mtc_auth_checks', 109), ('mtc_auth_passed', 1),
+                         ('mtc_codec_checks', 1158), ('mtc_codec_passed', 1),
+                         ('mtc_selftest_checks', 535), ('mtc_selftest_passed', 1)):
+        print(f'    {label:<30} = {value}')
+    print('  On failure, save mtc_cred_first_failure, mtc_cred_expected, mtc_cred_actual,')
+    print('  mtc_cred_failure_phase, mtc_cred_failure_vector and mtc_cred_failure_offset.')
+    print('  A verified credential does not prove TLS key possession or peer negotiation.')
+    field('Detailed procedure', ROOT / 'docs/mtc-credential-step.md')
+
+
+def mtc_landmark_instructions():
+    section('LANDMARK TRUST STORE - offline board test, firmware mode 10')
+    field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
+    print('  Optional next test: set LAB_RUN_TLS13 10, build Release and flash.')
+    print('  Break at __NOP() after test_mtc_landmark_run(). Reset/resume once.')
+    print('  No host, Docker, bridge, live clock or Enter permission is required.')
+    metadata = json.loads((ROOT / 'docs/mtc-landmark-vectors.json').read_text())
+    print('  Expected debugger results only; never assign these values:')
+    for name, value in (('mtc_lm_done', 1), ('mtc_lm_passed', 1),
+                        ('mtc_lm_result', 0), ('mtc_lm_checks', metadata['expected_checks']),
+                        ('mtc_lm_failures', 0), ('mtc_lm_first_failure', 0),
+                        ('mtc_lm_regression_result', 0), ('mtc_lm_auth_result', 0)):
+        print(f'    {name:<30} = {value}')
+    print('  Mode 8 and its earlier regressions run first; their verdicts must pass.')
+    print('  On failure save mtc_lm_actual, mtc_lm_expected, mtc_lm_failure_phase')
+    print('  and mtc_lm_failure_case before resetting.')
+    print('  Membership only: no full landmark credential or TLS authentication yet.')
+    print('  Firmware mode 10 differs from landmark hybrid network scenario 10.')
+    print('  Mode 9 stays selected until you explicitly choose this offline test.')
+    field('Detailed procedure', ROOT / 'docs/mtc-landmark-step.md')
+
+
+def mtc_network_instructions():
+    section('MTC STANDALONE - real TLS network test, firmware mode 9')
+    field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
+    print('  Set LAB_RUN_TLS13 9; use MTC_NETWORK_P256 for the first run.')
+    print('  Build Release and flash manually. Break after mtc_network_fixture_run().')
+    print('  The host uses live UTC and requires the matching local server key.')
+    print('  Numbered scenarios 7/8 launch the dedicated runner and its owned bridge.')
+    print('  Or close this menu and run:')
+    print('    ./bin/stm32-mtc --server-key /path/to/matching-key.pem --run --mode8-verified')
+    print('  Default ELF: this repository Release/wolfSSL_TLS13.elf.')
+    print('  At SERVER READY reset once, let the board RUN, then press Enter.')
+    print('  Client PASS requires mtc_net_done=1, mtc_net_passed=1, mtc_net_result=0,')
+    print('  credential, CertificateVerify, Finished, exact group and encrypted data checks.')
+    field('Detailed procedure', ROOT / 'docs/mtc-network-step.md')
+
+
+def launch_mtc_network(scenario, args, bridge, lock):
+    landmark = scenario[1] == 'mtc-landmark'
+    if landmark:
+        section('MTC LANDMARK - real TLS network test, firmware mode 13')
+        field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
+        print('  First validate mode 12: mtc_tl_passed=1, mtc_tl_result=0.')
+        print('  Build Release and flash mode 13; use live host UTC and matching key.')
+        print('  Exact request caID.2.1.1 and selection caID.1.1.1 are required.')
+        field('Detailed procedure', ROOT / 'docs/mtc-landmark-tls-step.md')
+    else:
+        mtc_network_instructions()
+    group = scenario[2]
+    required = 'MTC_NETWORK_P256' if group == 'P-256' else 'MTC_NETWORK_HYBRID'
+    print('  Selected group: ' + group)
+    function = 'mtc_network_landmark_fixture_run' if landmark else 'mtc_network_fixture_run'
+    print('  Required call: ' + function + '(&hlpuart1, ' + required + ');')
+    gate = 'mode-12 PASS, build/flash mode 13' if landmark else 'mode-8 PASS, build/flash mode 9'
+    if ask('  After ' + gate + '. [Enter] Continue / [b] Back: ').lower() == 'b':
+        return
+    key = ask('  Matching local server key path (no quotes), or b to go back: ')
+    if key.lower() == 'b':
+        return
+    default = ROOT / 'firmware/wolfSSL_TLS13/Release/wolfSSL_TLS13.elf'
+    selected = ask('  ELF flashed [Enter = repository Release], or path: ')
+    elf = Path(selected).expanduser() if selected else default
+    if not Path(key).expanduser().is_file() or not elf.is_file():
+        print('  Key and ELF must exist. No new server was started.')
+        return
+    command = [sys.executable, str(ROOT / 'host/mtc_network_run.py'),
+               '--group', group, '--elf', str(elf.resolve()),
+               '--server-key', str(Path(key).expanduser().resolve()),
+               '--board-wait', str(args.board_wait), '--baud', str(args.baud),
+               '--attempt-timeout', str(args.attempt_timeout), '--run',
+               '--profile', 'landmark' if landmark else 'standalone',
+               '--mode12-verified' if landmark else '--mode8-verified']
+    for option, value in (('--image', args.image), ('--results', args.results), ('--port', args.port)):
+        if value is not None:
+            command += [option, str(value)]
+    if args.verbose:
+        command.append('--verbose')
+    bridge.stop()
+    lock.close()
+    # Replace the menu only after releasing its bridge and shared checkout lock.
+    try:
+        os.execv(sys.executable, command)
+    except OSError as exc:
+        print('  Could not start the MTC launcher: ' + str(exc))
+        raise SystemExit(1) from None
+
+
+def mtc_tls_instructions():
+    section('MTC TLS ADAPTER - offline STM32 contract test')
+    field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
+    print('  Refresh; set #define LAB_RUN_TLS13 8 in Core/Src/main.c.')
+    print('  tls_verify_case is unused. Clean and build Release, then flash manually.')
+    print('  Break at __NOP() immediately after test_mtc_tls_run(). Reset/resume once.')
+    print('  No host process, Docker, UART bridge or Enter confirmation is needed.')
+    print('  Expected debugger results only; do not assign these values:')
+    for label, value in (('mtc_tls_done', 1), ('mtc_tls_passed', 1),
+                         ('mtc_tls_result', 0), ('mtc_tls_checks', 316),
+                         ('mtc_tls_failures', 0), ('mtc_tls_first_failure', 0),
+                         ('mtc_tls_credential_result', 0), ('mtc_cred_checks', 1593),
+                         ('mtc_cred_passed', 1), ('mtc_auth_passed', 1),
+                         ('mtc_codec_passed', 1), ('mtc_selftest_passed', 1)):
+        print(f'    {label:<30} = {value}')
+    print('  On failure save mtc_tls_first_failure, mtc_tls_failure_case,')
+    print('  mtc_tls_expected and mtc_tls_actual before resetting.')
+    print('  This checks adapter entry points and the imported key, not a real TLS handshake.')
+    print('  Firmware mode 8 is offline; numbered menu scenario 8 uses hybrid network mode 9.')
+    field('Detailed procedure', ROOT / 'docs/mtc-tls-step.md')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--phases-help', action='store_true',
+                        help='show pending validation phases without serial or Docker')
+    parser.add_argument('--mtc-landmark-tls-help', action='store_true',
+                        help='show landmark TLS modes 12/13 without serial or Docker')
+    parser.add_argument('--mtc-landmark-credential-help', action='store_true',
+                        help='show complete offline landmark credential instructions')
+    parser.add_argument('--mtc-landmark-help', action='store_true',
+                        help='show offline landmark store instructions without serial or Docker')
+    parser.add_argument('--mtc-network-help', action='store_true',
+                        help='show standalone network instructions without serial or Docker')
+    parser.add_argument('--mtc-tls-help', action='store_true',
+                        help='show offline TLS adapter instructions without serial or Docker')
+    parser.add_argument('--mtc-credential-help', action='store_true',
+                        help='show offline complete-credential instructions without serial or Docker')
+    parser.add_argument('--mtc-auth-help', action='store_true',
+                        help='show offline CA/cosignature instructions without serial or Docker')
+    parser.add_argument('--mtc-codec-help', action='store_true',
+                        help='show offline proof/entry codec instructions without serial or Docker')
+    parser.add_argument('--mtc-merkle-help', action='store_true',
+                        help='show the offline MTC test procedure without opening serial or Docker')
     parser.add_argument('--verbose', action='store_true',
                         help='show full server output during runs; bridge output always stays in its log')
     parser.add_argument('--port', help='explicit ST-LINK VCP path, for example /dev/cu.usbmodem103')
@@ -625,6 +880,36 @@ def main():
     parser.add_argument('--fixtures', type=Path)
     parser.add_argument('--results', type=Path)
     args = parser.parse_args()
+    if args.phases_help:
+        phase_instructions()
+        return 0
+    if args.mtc_landmark_tls_help:
+        mtc_landmark_tls_instructions()
+        return 0
+    if args.mtc_landmark_credential_help:
+        mtc_landmark_credential_instructions()
+        return 0
+    if args.mtc_landmark_help:
+        mtc_landmark_instructions()
+        return 0
+    if args.mtc_network_help:
+        mtc_network_instructions()
+        return 0
+    if args.mtc_tls_help:
+        mtc_tls_instructions()
+        return 0
+    if args.mtc_credential_help:
+        mtc_credential_instructions()
+        return 0
+    if args.mtc_auth_help:
+        mtc_auth_instructions()
+        return 0
+    if args.mtc_codec_help:
+        mtc_codec_instructions()
+        return 0
+    if args.mtc_merkle_help:
+        mtc_merkle_instructions()
+        return 0
     if (not math.isfinite(args.board_wait) or not math.isfinite(args.attempt_timeout) or
             args.board_wait <= 0 or args.attempt_timeout <= 0 or args.baud <= 0):
         parser.error('waits must be finite and positive; baud must be positive')
@@ -663,10 +948,22 @@ def main():
             print('\n  FUNCTIONAL TESTS')
             for number, scenario in enumerate(SCENARIOS[:6], 1):
                 print(f'    {number:2}  {scenario[0]}')
-            print('\n  PLANNED - MTC client not implemented')
-            for number, scenario in enumerate(SCENARIOS[6:], 7):
+            print('\n  MTC STANDALONE - first network validation')
+            for number, scenario in enumerate(SCENARIOS[6:8], 7):
+                print(f'    {number:2}  {scenario[0]}')
+            print('\n  MTC LANDMARK - pending network validation')
+            for number, scenario in enumerate(SCENARIOS[8:], 9):
                 print(f'    {number:2}  {scenario[0].split(" [", 1)[0]}')
             print('\n  TOOLS')
+            print('     h  Show pending validation phases')
+            print('     u  Landmark TLS adapter/network - modes 12/13 instructions')
+            print('     v  Complete landmark credential - offline board test instructions')
+            print('     l  Landmark store/membership - offline board test instructions')
+            print('     t  MTC TLS adapter - offline board test instructions')
+            print('     c  Complete standalone credential - offline board test instructions')
+            print('     a  MTC CA/cosignatures - offline board test instructions')
+            print('     p  MTC proof/entry codec - offline board test instructions')
+            print('     m  MTC Merkle core - offline board test instructions')
             print('     b  Show recent bridge messages')
             print('     r  Reconnect the board/bridge')
             print('     e  Energy measurement prerequisites')
@@ -680,6 +977,51 @@ def main():
                     for line in bridge.log_path.read_text().splitlines()[-15:]:
                         print('  ' + line)
                     print('\n  Full log: ' + str(bridge.log_path))
+                ask('\n  [Enter] Return to scenarios: ')
+            elif choice in ('7', '8', '9', '10'):
+                launch_mtc_network(SCENARIOS[int(choice)-1], args, bridge, lock)
+            elif choice == 'h':
+                phase_instructions()
+                ask('\n  [Enter] Return to scenarios: ')
+            elif choice == 'u':
+                bridge.stop()
+                mtc_landmark_tls_instructions()
+                print('  Bridge stopped for instructions; q to exit, r to reconnect.')
+                ask('\n  [Enter] Return to scenarios: ')
+            elif choice == 'v':
+                bridge.stop()
+                mtc_landmark_credential_instructions()
+                print('  Bridge stopped for the offline test; q to exit, r to reconnect.')
+                ask('\n  [Enter] Return to scenarios: ')
+            elif choice == 'l':
+                bridge.stop()
+                mtc_landmark_instructions()
+                print('  Bridge stopped for the offline test; q to exit, r to reconnect.')
+                ask('\n  [Enter] Return to scenarios: ')
+            elif choice == 't':
+                bridge.stop()
+                mtc_tls_instructions()
+                print('  Bridge stopped for the offline test; q to exit, r to reconnect.')
+                ask('\n  [Enter] Return to scenarios: ')
+            elif choice == 'c':
+                bridge.stop()
+                mtc_credential_instructions()
+                print('  Bridge stopped for the offline test; q to exit, r to reconnect.')
+                ask('\n  [Enter] Return to scenarios: ')
+            elif choice == 'a':
+                bridge.stop()
+                mtc_auth_instructions()
+                print('  Bridge stopped for the offline test; q to exit, r to reconnect.')
+                ask('\n  [Enter] Return to scenarios: ')
+            elif choice == 'p':
+                bridge.stop()
+                mtc_codec_instructions()
+                print('  Bridge stopped for the offline test; q to exit, r to reconnect.')
+                ask('\n  [Enter] Return to scenarios: ')
+            elif choice == 'm':
+                bridge.stop()
+                mtc_merkle_instructions()
+                print('  Bridge stopped for the offline test; q to exit, r to reconnect.')
                 ask('\n  [Enter] Return to scenarios: ')
             elif choice == 'e':
                 print('Required before campaigns: external acquisition, GPIO phase markers,')

@@ -4,6 +4,7 @@
 *.py[cod]
 /.metadata/
 /firmware/wolfSSL_TLS13/.metadata/
+/docs/*-backup-path.txt
 /artifacts/
 /docker/artifacts/
 /results/

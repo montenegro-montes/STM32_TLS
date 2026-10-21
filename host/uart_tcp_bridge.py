@@ -19,16 +19,17 @@ import sys
 import termios
 import time
 from session_control import SessionControl
+from evidence import Evidence, stamp
 from uart_frames import HELLO, TIME, ACK, DATA, Decoder, encode
 
 
 def event(name, **fields):
     print('BRIDGE_EVENT ' + json.dumps({
         'event': name, 'utc': datetime.now(timezone.utc).isoformat(),
-        'monotonic': time.monotonic(), **fields}), flush=True)
+        'monotonic': time.monotonic(), **stamp(), **fields}), flush=True)
 
 
-def run_port(args, serial):
+def run_port(args, serial, evidence):
     ser = serial.Serial(port=None, baudrate=args.baud, timeout=0.02,
         write_timeout=2, bytesize=serial.EIGHTBITS, parity=serial.PARITY_NONE,
         stopbits=serial.STOPBITS_ONE, xonxoff=False, rtscts=False, dsrdtr=False,
@@ -48,6 +49,10 @@ def run_port(args, serial):
     ack_deadline = None
     observed_errors = 0
 
+    def context():
+        return dict(attempt_id=attempt_id, boot_id=boot.hex() if boot else None,
+                    session_id=session.hex() if session else None)
+
     def close_tcp(reason):
         nonlocal tcp
         if tcp is not None:
@@ -66,7 +71,19 @@ def run_port(args, serial):
 
     def send_frame(kind, payload):
         packet = encode(kind, payload)
-        if ser.write(packet) != len(packet):
+        begin = stamp()
+        evidence.data('uart_tx_requested', packet, begin, begin, **context())
+        try:
+            count = ser.write(packet)
+        except OSError as exc:
+            evidence.record('uart_write_error', reason=str(exc), bytes_written=None,
+                            **stamp(), **context())
+            raise
+        end = stamp()
+        evidence.data('uart_tx', packet[:count], begin, end, **context())
+        evidence.record('frame_tx', kind=kind, payload_hex=payload.hex(),
+                        complete=count == len(packet), **end, **context())
+        if count != len(packet):
             raise OSError('Incomplete UART frame write')
 
     with ser:
@@ -78,8 +95,13 @@ def run_port(args, serial):
         print(f'BRIDGE v3 READY on {args.port}.', flush=True)
         try:
             while True:
+                begin = stamp()
                 data = ser.read(min(max(ser.in_waiting, 1), 4096))
+                end = stamp()
+                evidence.data('uart_rx', data, begin, end, **context())
                 for kind, payload in decoder.feed(data):
+                    evidence.record('frame_rx', kind=kind, payload_hex=payload.hex(),
+                                    **end, **context())
                     if kind == HELLO and len(payload) == 8:
                         if payload != boot:
                             close_tcp('new STM32 boot')
@@ -110,6 +132,7 @@ def run_port(args, serial):
                 if decoder.errors != observed_errors:
                     observed_errors = decoder.errors
                     event('framing_errors', count=observed_errors, attempt_id=attempt_id)
+                    evidence.record('framing_errors', count=observed_errors, **stamp(), **context())
 
                 if state == 'WAIT_SERVER' and time.monotonic() >= next_connect:
                     next_connect = time.monotonic() + 1
@@ -118,8 +141,11 @@ def run_port(args, serial):
                         if permission is not None:
                             attempt_id = permission.get('attempt_id')
                             try:
+                                connect_begin = stamp()
                                 tcp = socket.create_connection((args.host, args.tcp_port), timeout=0.5)
                                 tcp.setblocking(False)
+                                evidence.record('tcp_connected', begin=connect_begin, end=stamp(),
+                                                local=tcp.getsockname(), remote=tcp.getpeername(), **context())
                             except OSError as exc:
                                 tcp = None
                                 if not server_warning:
@@ -159,19 +185,26 @@ def run_port(args, serial):
                         readable, writable, _ = select.select([tcp], [tcp] if queued else [], [], 0)
                         if writable:
                             try:
+                                begin = stamp()
                                 count = tcp.send(queued)
+                                end = stamp()
                             except BlockingIOError:
                                 count = None
                             if count == 0:
                                 raise ConnectionError('TCP write returned zero')
                             if count is not None:
+                                evidence.data('tcp_tx', bytes(queued[:count]), begin, end, **context())
                                 del queued[:count]
                                 uplink += count
                         if readable:
                             try:
+                                begin = stamp()
                                 incoming = tcp.recv(4096)
+                                end = stamp()
                             except BlockingIOError:
                                 incoming = None
+                            if incoming is not None:
+                                evidence.data('tcp_rx', incoming, begin, end, **context())
                             if incoming == b'':
                                 close_tcp('server closed; waiting for next STM32 boot')
                                 state = 'WAIT_BOOT'
@@ -200,6 +233,8 @@ def main():
                     help='attempt-bound control record managed by the menu')
     ap.add_argument('--bootstrap-timeout', type=float, default=30)
     ap.add_argument('--list-ports', action='store_true')
+    ap.add_argument('--evidence-dir', type=Path, required=False,
+                    help='new private directory for raw UART/TCP bytes and timestamps')
     args = ap.parse_args()
     if (args.baud <= 0 or not math.isfinite(args.bootstrap_timeout) or
             args.bootstrap_timeout <= 0 or not 1 <= args.tcp_port <= 65535):
@@ -218,13 +253,25 @@ def main():
             ap.error('--host must be a numeric loopback address')
     except ValueError:
         ap.error('--host must be a numeric loopback address')
-    while True:
-        try:
-            run_port(args, serial)
-        except (OSError, serial.SerialException) as exc:
-            event('serial_error', reason=str(exc), port=args.port)
-            print(f'WAIT SERIAL: {exc}; retry in one second.', flush=True)
-            time.sleep(1)
+    import signal
+    def terminate(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, terminate)
+    directory = args.evidence_dir or (Path(__file__).resolve().parents[1] /
+        'artifacts' / 'uart' / str(time.time_ns()))
+    evidence = Evidence(directory)
+    print('Raw UART/TCP evidence: ' + str(directory), flush=True)
+    try:
+        while True:
+            try:
+                run_port(args, serial, evidence)
+            except (OSError, serial.SerialException) as exc:
+                evidence.record('serial_error', reason=str(exc), **stamp())
+                event('serial_error', reason=str(exc), port=args.port)
+                print(f'WAIT SERIAL: {exc}; retry in one second.', flush=True)
+                time.sleep(1)
+    finally:
+        evidence.close()
 
 
 if __name__ == '__main__':

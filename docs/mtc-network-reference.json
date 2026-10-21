@@ -1,0 +1,36 @@
+{
+  "status": "Installed for first operator network validation; not built or run by agent",
+  "date": "2026-10-21",
+  "mode": 9,
+  "group_default": "P-256",
+  "backup": "/Users/joseantoniomontenegromontes/STM32CubeIDE/STM32_TLS/backups/mtc-network-install-1792569100800390000",
+  "mode8_operator_result": {
+    "source": "Operator debugger screenshot supplied in chat on 2026-10-21",
+    "done": 1,
+    "passed": 1,
+    "result": 0,
+    "checks": 316,
+    "failures": 0,
+    "first_failure": 0,
+    "agent_executed": false
+  },
+  "real_handshake_result": null,
+  "energy_measurement_result": null,
+  "source_hashes": {
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.c": "2752278a37b1bf7d6eca9cbb101bca7fcd3849e3993865925c743a56eb8acfe7",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.h": "315337f5cc3c0b699c7e7eb3fb4e606cf4e1f11a88241a05c3ba8f60d7467d77",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_fixture.c": "77f981931bb283eb83ecbc6fa9ce384209e9483977db9342df5ed3cc2abe28a1",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_fixture.h": "74f70637d8303c3d29198ab770baf39ab7501d1a839d52861332a8134d560466",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_native.c": "48ab451e57c12217f7b8d790e118bbd3749903321b1fe01e1e75c660df947aa5",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_native.h": "834fcb4f454656e3c6b3b64ef725d3c6d50c24f2030b9753c8dd20fb752e0ef6",
+    "host/mtc_network/manifest.json": "92fa8017174ab4c220814f4ef61b7318806e9a053bb9c63863a635b989947268",
+    "host/mtc_network/server.pem": "e7ef0529ff79644193e8a050f03595ee1f28f9adf984865054819d9b3ce90c97",
+    "host/mtc_network_run.py": "64c2e63a22055ecf1bce0c105a2a2dda14c0b50a3075ca8c1a499af314e7543f",
+    "firmware/wolfSSL_TLS13/Core/Src/main.c": "e23074debe33ecc2e6d04081ae244ac97ea789235c512f6cd553c053c67b43bb",
+    "host/scenario_menu.py": "4391a2d9d7b18f532f52e8e92c99b5da8cb020ed085d0ee9666e5c65ebc7f30c",
+    "bin/stm32-mtc": "fcf208f034b8071a259e206ea72797449c4367a52fcd31a93e501dcacf293d19",
+    "docs/mtc-network-step.md": "afd7d3afff253e7a1fb12bb6dd3a562b615780923495e24fc981834916ad23ae"
+  },
+  "private_key_read_or_copied_by_agent": false,
+  "source_review": "Read installed source and local native API/host interfaces; no compilation, syntax checker, tests, Docker, OpenSSL, serial or board execution."
+}

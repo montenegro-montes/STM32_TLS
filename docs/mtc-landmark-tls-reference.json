@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "status": "source prepared; build, offline target checks and real TLS pending",
+  "scope": "restricted local Plants-07/TAI-04 laboratory landmark TLS",
+  "offline_firmware_mode": 12,
+  "network_firmware_mode": 13,
+  "offline_cases_planned": 11,
+  "trust_boundary": "explicit pinned public MTS1 from source N=16 snapshot; no RP checkpoint evolution authentication in firmware",
+  "source_sha256": {
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c": "b932bef2c771d9027322e501f0f9866e9906e01757b1001f0269b245e3dcfbe4",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_landmark.h": "6570c93a1c1b91256d56d131250fce4ad85924574452a6a383f81831f595b1df",
+    "firmware/wolfSSL_TLS13/mtc_core/test_mtc_tls_landmark.c": "a9f0e4e4128ef5067034593b684bcfce0ce1176a0ea61e19baf0df44a56f6d92",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.c": "9193c49567fe0d6e27de73d9461121a06f549ced5066a57fb2e61980ed138ddb",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_landmark_fixture.c": "5bf8b32b7d3a294ffc14270aebf2215853727c513eb849420553105136b69e08",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_landmark_fixture.h": "0f4accf7af4aeba1f5502409119f54ce9683df130e1cae2e9b94b6eb102834cc",
+    "host/mtc_network_landmark/server.pem": "5930445cd735e05591101e7aacb4b82bce567d08dc896fce49efaa3ad759a095",
+    "host/mtc_network_landmark/trusted-subtrees.mts1": "a0d6ab23ea16d57f77bffd56ff7cc11522e36308aab4728b5e8d0fa5b1093034",
+    "host/mtc_network_landmark/manifest.json": "ce7c2ef096ab174d44a77897e08de74a412f653c384957100fc929baa0d3c37b",
+    "host/mtc_network_run.py": "7036a505f977386cf0d5e17e23feab5f26acbf0dc26968d985ec63ae2acbd698"
+  },
+  "agent_compilation_or_tests_executed": false,
+  "board_verdict": null,
+  "network_verdict": null,
+  "offline_checks_planned": 206
+}

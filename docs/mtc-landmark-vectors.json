@@ -1,0 +1,26 @@
+{
+  "scope": "Offline pinned test MTS1 and landmark entry membership only; no certificate/TLS acceptance",
+  "expected_checks": 440,
+  "negative_import_cases": 22,
+  "negative_membership_cases": 18,
+  "strict_mts1_prefixes": 52,
+  "strict_proof_prefixes": 115,
+  "fixture_landmark": 1,
+  "fixture_log": 1,
+  "fixture_interval": [
+    0,
+    8
+  ],
+  "fixture_epoch": 1792246694,
+  "root_sha256": "d85608259a0ecea526f5ae4b4265d4d2cc78fcf1d01ce90dc72652b949a62cfd",
+  "source_snapshot": "browser-server-mtc-example-com-ecdsa-p256-n16-20261016T141813.557652Z-9192643f",
+  "input_sha256": {
+    "landmark-0000.der": "806a27a475475c61e8cfeb7fa08b568c76b405c559be55feb703b2c75ef76254",
+    "standalone-0000.der": "354d21888a0b70cd08bdf2c00a5dd143dd2375d593874d0076fbcec81350d4b7",
+    "manifest.json": "cc930fb428a3a6b96223bf84b59f0ebecb87bd7e93ecfd3264b9658327b08958"
+  },
+  "generated_header_sha256": "9d1f45ed22d75d9cba02226a1a130c5a1711240bb18f1dbf4f7a2eeff5ad7f79",
+  "c_verifier_executed": false,
+  "root_provenance": "cv0_root from independently prepared mode-7 complete-credential vectors; test-only local MTS1 provisioning, not an RP schedule/checkpoint validation result.",
+  "credential_vectors_sha256": "7fec0877151ea718d4f169f2a47072c13f60e956c18fdbf1e0433c5d10437147"
+}

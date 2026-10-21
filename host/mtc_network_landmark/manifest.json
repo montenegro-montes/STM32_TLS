@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "status": "prepared; target build and handshake pending",
+  "profile": "local Plants-07/TAI-04 landmark P-256; laboratory-pinned subtree store",
+  "source_snapshot": "browser-server-mtc-example-com-ecdsa-p256-n16-20261016T141813.557652Z-9192643f",
+  "expected_dns": "server.mtc.example.com",
+  "server_credential_id": "32473.101.1.1.1",
+  "server_serial": 281474976710656,
+  "server_certificate_sha256_der": "806a27a475475c61e8cfeb7fa08b568c76b405c559be55feb703b2c75ef76254",
+  "server_certificate_sha256_pem": "5930445cd735e05591101e7aacb4b82bce567d08dc896fce49efaa3ad759a095",
+  "server_spki_sha256": "a5612de23aa26895a0fdc4216fd9fa8553bdd9258e8df80849462c83f0d43151",
+  "root_pin_sha256": "72071f084ad26ec572d8943e9ae8884f754ecc0f28bcd11056205e61052f98a3",
+  "authority_pin_sha256": "09aa459de74ff44242e265e997f9a56439d4d2b844515130b9a219313a240d1d",
+  "source_trust_bin_sha256": "6f73b50e331078543e73ef9edb443866cda24c00d498b51c08a0678e1627c5f5",
+  "source_checkpoint_tree_size": 16,
+  "source_checkpoint_root": "4fdabce05787dffa63d509519ab41226fe551577c434892cdc4d65e231eeb32e",
+  "source_checkpoint_timestamp": 1792160294,
+  "subtrees": [
+    {
+      "start": 0,
+      "end": 8,
+      "root": "d85608259a0ecea526f5ae4b4265d4d2cc78fcf1d01ce90dc72652b949a62cfd"
+    },
+    {
+      "start": 8,
+      "end": 16,
+      "root": "069b1c0dcaea13946bf5608909b151695fffa354e0a807cdb47877918216e50a"
+    }
+  ],
+  "mts1_sha256": "a0d6ab23ea16d57f77bffd56ff7cc11522e36308aab4728b5e8d0fa5b1093034",
+  "retained_landmark": 1,
+  "log_number": 1,
+  "valid_from": 1792160294,
+  "valid_until": 1794752294,
+  "trust_scope": "Explicit laboratory pin from a public snapshot; no RP update or checkpoint authentication in firmware",
+  "private_key_copied": false,
+  "network_or_target_test_executed": false,
+  "firmware_landmark_material_sha256": "0f4accf7af4aeba1f5502409119f54ce9683df130e1cae2e9b94b6eb102834cc"
+}

@@ -1,0 +1,18 @@
+{
+  "reference_repository": "MT",
+  "head_commit": "e52c8d7a46c3484308205a38f09432cd4d962cf5",
+  "files_sha256_at_inspection": {
+    "src/mtc/mtc.c": "70e44ccc6ac404ad4db616b506e7f54c21d25e90fd388f9a06159be7ff65ffa2",
+    "src/mtc/mtc.h": "97d1650b27d7aacc15d1d361822092cfee9c2934f8f543863e986a1b65826990",
+    "src/mtc/core.py": "43dc610ee7c8b77ece25a621ddadb621389e80d5f63ee618d99e68954df3bc93"
+  },
+  "note": "File hashes identify inspected working-tree contents, not just HEAD.",
+  "algorithm_entrypoints": [
+    "src/mtc/mtc.c:mtc_eval",
+    "src/mtc/core.py:valid_subtree",
+    "src/mtc/core.py:evaluate",
+    "src/mtc/core.py:inclusion"
+  ],
+  "tls_integration_added": false,
+  "agent_executed_builds_or_tests": false
+}

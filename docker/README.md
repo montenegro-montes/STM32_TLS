@@ -3,7 +3,9 @@
 Prepared for operator execution. The host coordination corrections described
 below have been reviewed in source only; the agent has not executed builds,
 containers, installations, tests, or board operations for these corrections.
-Earlier operator runs do not validate the updated host code.
+On 2026-10-20 the operator subsequently reported all currently available
+functional scenarios working. No raw-transcript audit or performance/energy
+campaign is implied by that report.
 
 ## Architecture
 
@@ -24,8 +26,8 @@ the tag does not prove which source/version is installed.
 | --- | --- | --- | --- |
 | X.509 / P-256 | Python verification server | `STM32 TLS13 PING` → `MAC TLS13 PONG` | Classical client and five cases exist |
 | X.509 / SecP256r1MLKEM768 | Patched OpenSSL `s_server -rev` | `PING` → `GNIP` | Positive hybrid client exists |
-| MTC standalone / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Client not implemented yet |
-| MTC landmark / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Client not implemented yet |
+| MTC standalone / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Mode 9 installed; network validation pending |
+| MTC landmark / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Mode 13 installed; network validation pending |
 
 Python's linked OpenSSL can differ from the patched executable. The runner
 records both versions and the backend. Do not treat measurements across these
@@ -46,7 +48,7 @@ The executable performs these steps in order:
    wait or exit. If several matching boards exist, ask which port to use.
 2. Launch the UART bridge and wait for its READY message before showing the menu.
 3. Present five classical X.509 cases, the positive hybrid case, and four MTC
-   combinations marked unavailable until the STM32 client is implemented.
+   combinations: standalone 7/8 use network mode 9; landmark 9/10 use mode 13.
 4. Show the exact `LAB_RUN_TLS13` and `tls_verify_case` settings for the selected
    case. The assignment inside `main()` overrides the header default; change
    that assignment in the project you actually build.
@@ -98,7 +100,8 @@ reconnect if the board is unplugged or its VCP name changes.
 This coordination change is host-only: restart the menu to load it; no Docker
 image rebuild or firmware modification is required. A separately launched bridge
 without `--session-gate` retains its previous automatic connection behavior.
-The correction has not been exercised against Docker or the board by the agent.
+The agent has not exercised this correction against Docker or the board;
+the operator has reported the functional scenarios working.
 
 Bridge logs and selection records are saved under `artifacts/menu/<session>/`.
 Each `*-host.json` records the host outcome, selected boot, server exit code,
@@ -120,10 +123,65 @@ view recent messages. Server output is summarized by default, with full output
 saved in the session's `*-console.log`. Use `--verbose` for the full live server
 output. No image rebuild is needed for changes to this host-side menu.
 
-The updated menu/bridge still require operator runtime validation. Energy
+The operator has reported the menu/bridge functional scenarios working. Energy
 acquisition is not implemented; the menu has an information option describing
 its prerequisites. Debugger-driven startup is for functional checks and needs
 separate treatment before energy campaigns.
+
+## Next MTC increment: offline Merkle test
+
+The shared Merkle primitive has a board-only test in firmware mode 4. Show its
+procedure without serial access or Docker:
+
+```sh
+./bin/stm32-lab --mtc-merkle-help
+```
+
+The menu's `m` option also shows the procedure and stops its bridge. Build/flash
+the repository project manually and inspect its final `mtc_selftest_*` values.
+No Docker image rebuild is needed for this increment. Full instructions and
+limits are in [the MTC Merkle procedure](../docs/mtc-merkle-step.md). The new
+primitive was subsequently confirmed by the operator with all 535 checks passing;
+the agent has not built or run it.
+
+## MTC proof/entry codec: offline mode 5
+
+The next increment also requires no Docker or host transport. Display its
+procedure with `./bin/stm32-lab --mtc-codec-help` or menu option `p`.
+Build/flash mode 5 manually, break after `test_mtc_codec_run()`, and read
+`mtc_codec_*` plus the automatically rerun `mtc_selftest_*` regression.
+See [the codec procedure](../docs/mtc-codec-step.md). This increment remains
+confirmed by the operator with 1,158 codec checks passing. Standalone network
+scenarios now use mode 9 and await real-handshake validation.
+
+## MTC authority/cosignatures: offline mode 6
+
+Mode 6 adds direct-root CA authentication and the pinned CA-plus-additional-
+signer policy. It uses a fixed fixture clock with explicit date-rejection
+controls and changes no global clock. It requires no Docker or bridge.
+Show instructions with `./bin/stm32-lab --mtc-auth-help` or menu option `a`.
+See [the CA/cosignature procedure](../docs/mtc-auth-step.md). This new mode is
+confirmed by the operator with all 109 controls passing; TLS remains future work.
+
+## Complete standalone credential: offline mode 7
+
+Mode 7 binds the full server credential to the expected DNS name and explicit
+local policy. It requires no Docker or bridge. Display instructions with
+`./bin/stm32-lab --mtc-credential-help` or menu tool `c`; build/flash manually
+and break after `test_mtc_credential_run()`. See
+[the complete-credential procedure](../docs/mtc-credential-step.md).
+The operator confirmed 1,593 checks with zero failures in this mode. Menu
+scenario 7 uses network firmware mode 9; it is distinct from offline mode 7.
+
+## TLS adapter: offline mode 8
+
+The approved adapter is applied, with 19 local contract cases / 316 assertions
+confirmed by the operator on the target (zero failures). No Docker, bridge or server is needed. Refresh,
+select firmware mode 8, clean/build Release, flash and break after
+`test_mtc_tls_run()`. Instructions: `./bin/stm32-lab --mtc-tls-help` or menu tool `t`.
+See [the adapter procedure](../docs/mtc-tls-step.md). This local test does not
+establish CertificateVerify, Finished or a real MTC TLS handshake result.
+Standalone menu scenarios 7/8 use the dedicated mode-9 launcher; landmark remains unavailable.
 
 ## Validate the host corrections manually
 
@@ -438,3 +496,40 @@ measure state authentication separately from connections reusing that state.
 Distinguish target-only power from ST-LINK/debugger consumption. Preserve
 individual samples, failures, and missing acquisitions. Do not substitute zero
 for missing data or infer STM32 compute/energy from container or bridge timings.
+
+## Standalone MTC first real handshake: mode 9
+
+Follow [the installed network procedure](../docs/mtc-network-step.md).
+Menu scenario 7 selects P-256; scenario 8 requires a separately built hybrid
+firmware. Both share the existing bridge, reset permission and single-attempt
+container runner. Firmware/host additions do not require an image rebuild when
+the saved image already contains the patched MTC OpenSSL backend.
+The matching private laboratory key is supplied locally and mounted read-only;
+it is never copied into the project or image. Mode-9 acceptance remains pending.
+
+## Landmark foundation: offline mode 10
+
+A bounded pinned MTS1 store, exact landmark-ID encoding and entry membership
+checks are prepared. See [the offline procedure](../docs/mtc-landmark-step.md).
+Use `./bin/stm32-lab --mtc-landmark-help` or menu tool `l`. Planned acceptance
+is 440 checks plus earlier regressions; no tests have been run by the agent.
+Firmware mode 9 remains selected. This does not enable landmark certificates
+or landmark TLS, and generates no timing/energy results.
+
+## Complete landmark credential: offline mode 11
+
+The full restricted landmark credential verifier and 1308 planned checks are
+prepared. It shares identity/date/purpose/revocation/key checks with standalone,
+then requires exact individual selection and pinned-root membership. See
+[the mode-11 procedure](../docs/mtc-landmark-credential-step.md). Source/test acceptance remains pending.
+Rerun mode 8 after this shared-parser extraction before the network attempts.
+Mode 9 remains selected; use `./bin/stm32-lab --phases-help` for the full queue.
+Landmark TLS and time/energy measurements are not enabled by this increment.
+
+
+## STM32 landmark TLS candidate
+
+The existing MTC-capable image can serve `mtc-landmark` for the new firmware
+mode 13. The host launcher selects the profile with `--profile landmark`;
+see [the project procedure](../docs/mtc-landmark-tls-step.md). Firmware and
+board acceptance remain pending.

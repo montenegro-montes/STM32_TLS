@@ -1,0 +1,46 @@
+{
+  "status": "Source prepared; no build/test/target acceptance",
+  "mode": 10,
+  "selected_mode_preserved": 9,
+  "scope": "Pinned MTS1 store, exact individual/group IDs and entry membership only",
+  "backup": "/Users/joseantoniomontenegromontes/STM32CubeIDE/STM32_TLS/backups/mtc-landmark-store-1792569911126520000",
+  "expected_checks": 440,
+  "target_result": null,
+  "agent_executed_builds_or_tests": false,
+  "private_keys_accessed": false,
+  "source_hashes": {
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_landmark.h": "4d5621948dfdf97d580f56e42cbaa806affafe33898a3aecc4626e22619e38a2",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_landmark.c": "636789560e7c553665098021d80fb8e67e9a3628405e54264d16d5391b85721f",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_landmark_vectors.h": "9d1f45ed22d75d9cba02226a1a130c5a1711240bb18f1dbf4f7a2eeff5ad7f79",
+    "firmware/wolfSSL_TLS13/mtc_core/test_mtc_landmark.h": "3769e79a64d9ab76a513a585f9aa4df16b7870e4a8e39c25fb2e8d1c39a0b536",
+    "firmware/wolfSSL_TLS13/mtc_core/test_mtc_landmark.c": "7aa27cf00adfa97d23235a55f3c520590b86dd4b1ff6d19fef3f6da245e9fec6",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_auth.h": "bcb422fe4085fb544c139944d4d129ce9bcdd3c47559a400ef92db04f0cbf4e3",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_auth.c": "569a1f89facdeaaa94ae39eecf36c508ec44318cc9ea976ea2a5b1bd11e454b9",
+    "firmware/wolfSSL_TLS13/Core/Src/main.c": "d10730e4fd670e459adf923be7cca71cec9caa7c10b2762e51fdb6990c88d175",
+    "host/scenario_menu.py": "11a87d49ca5ffeb546d539480230a0b5b9231773c0e0de537493f612d31d9b14",
+    "docs/mtc-landmark-step.md": "f0432a01007516212f8cac711f4a4f2833ccdc210d1017302428a5604e7e194e",
+    "host/mtc_fixtures/landmark-store/trusted-subtrees.mts1": "ebfe74c17babcc83ab1b8f9c75da98596fe729aa0d1f854b1fb7998fc277ec8e",
+    "host/mtc_fixtures/landmark-store/provision.json": "fa8c9efdd1a1cd7e42f71d0595368d67eec89cbe6248f45649f2d074827531cf"
+  },
+  "reference_sources": [
+    "MT/src/mtc/trusted_subtrees.py: encode_trusted_subtrees",
+    "MT/src/mtc/mtc.c: mtc_load_trusted_subtrees",
+    "MT/src/mtc/reference/draft-ietf-plants-merkle-tree-certs-07.txt: Section 8.2 IDs"
+  ],
+  "validation_limits": [
+    "Not a full landmark credential verifier",
+    "No checkpoint, consistency or schedule validation",
+    "Test table is not a complete authenticated RP export",
+    "No TLS negotiation or landmark handshake enabled",
+    "Mode 9 network acceptance remains pending",
+    "No measurements"
+  ],
+  "source_review": "Inspected local MTS1 encoding, draft IDs, API declarations, negative-case branches and planned assertion count. No build, syntax checker, C test or runtime workflow executed.",
+  "standalone_sources_preserved_sha256": {
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.c": "2752278a37b1bf7d6eca9cbb101bca7fcd3849e3993865925c743a56eb8acfe7",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_network_native.c": "48ab451e57c12217f7b8d790e118bbd3749903321b1fe01e1e75c660df947aa5",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_credential.c": "f6368d2b7e0f9bb353132a817f50f5e2c04002cb1f7a87db973340219262bbd0",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c": "56f99b1a7f629479eac6d2ede1e189bf8edc48f6ca3004a3d99e56176358beec",
+    "host/mtc_network_run.py": "64c2e63a22055ecf1bce0c105a2a2dda14c0b50a3075ca8c1a499af314e7543f"
+  }
+}

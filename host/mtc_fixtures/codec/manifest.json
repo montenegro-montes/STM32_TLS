@@ -1,0 +1,32 @@
+{
+  "origin_snapshot": "browser-server-mtc-example-com-ecdsa-p256-n16-20261016T141813.557652Z-9192643f",
+  "draft": "draft-ietf-plants-merkle-tree-certs-07",
+  "trust_anchor_draft": "draft-ietf-tls-trust-anchor-ids-04",
+  "tree_size": 16,
+  "checkpoint": {
+    "tree_size": 16,
+    "timestamp": 1792160294,
+    "hash": "4fdabce05787dffa63d509519ab41226fe551577c434892cdc4d65e231eeb32e"
+  },
+  "crypto_family": "ecdsa-p256",
+  "note": "Public codec fixtures only; trust hierarchy and private keys are not imported.",
+  "files_sha256": {
+    "standalone-0000.der": "354d21888a0b70cd08bdf2c00a5dd143dd2375d593874d0076fbcec81350d4b7",
+    "standalone-0001.der": "8c2f95e7b0c5486aa01cdbb154da3db6207c7c72d5ab625f97c18ffc484e9221",
+    "standalone-0002.der": "c885a3d091320e14e53f7696006f196374c377e6eb2d09c1f242d4671cb49ee1",
+    "standalone-0003.der": "9c80c3dcafaf906b86d12f0b2c464a1be2e0a803da14c9d67fc7b87d779753c7",
+    "standalone-0004.der": "a1266ce61494748c96de24d3f3396e27b0b3baa3f4e01dc556e3a6cba52f73dd",
+    "standalone-0005.der": "4b1cb9396ef448035d83fc7af4c943590902c165accf8c625a6322705891b9e8",
+    "standalone-0006.der": "7325a38b0863a03b79ddbba2e224c370bd8747ab1ca8d20950d1e6d117b031ef",
+    "standalone-0007.der": "304c538655ee61cac83908397f61c033cace4dd80eb9cbe2ea4faddf398fbe6e",
+    "standalone-0008.der": "e4adb4bd2791093bd003b0fbb81e810d070463d289a35e97a83d76ac3b42158f",
+    "standalone-0009.der": "4d1f677e31ea7f3d583cdf02a903ebf0a9c752c607bc9fa8d53f946a95fbef3e",
+    "standalone-0010.der": "861b70c40eef251a052953d56634e0a8ecdd6cfb406b41e190e16ece9913cc9e",
+    "standalone-0011.der": "7805a1a17d3cbb353383174f2d1c41c88b44c60c82db9057bb419fca4a2b6d9e",
+    "standalone-0012.der": "8caa70ad9eaab3917354f22bce9d8c8ab2186e3f3fe18a258bdb26c96596bc5d",
+    "standalone-0013.der": "f20efd4198a5ad0d94e77a4139039b46768a04afcabf231c21fa6bb640ea3545",
+    "standalone-0014.der": "0e2e7c61b8e68fabc7afa352d0a985ec868a4baf3f16a3c7e1e0dcc091cedb79",
+    "standalone-0015.der": "449aaeea1c1062f30ed07a73d827e03befd06dd6f05ac1d9e9565c5507db56c8",
+    "landmark-0000.der": "806a27a475475c61e8cfeb7fa08b568c76b405c559be55feb703b2c75ef76254"
+  }
+}

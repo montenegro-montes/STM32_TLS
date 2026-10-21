@@ -1,0 +1,35 @@
+{
+  "scope": "Source snapshot and operator-reported prior Merkle acceptance, not flashed-byte attestation",
+  "operator_merkle_debugger_values": {
+    "done": 1,
+    "passed": 1,
+    "result": 0,
+    "checks": 535,
+    "failures": 0
+  },
+  "merkle_source_sha256": {
+    "mtc_merkle.c": "5926296b7fe078d6156e9255239fff0c7356c7e12eb31560df62f7440131669e",
+    "mtc_merkle.h": "713138152c59cdd580ef5d520765f3581e7f82295defe18943feb2a6dfe9fe3b",
+    "test_mtc_merkle.c": "7ee0006cbbd61e5bff10e31d41ebd357357645a7107b6842b01a618c99c23a32",
+    "test_mtc_merkle.h": "8810c4043a925e2dd1c6cbb0a5206673cca11fea3ef078217ac8fbe6454cf80a",
+    "mtc_merkle_vectors.h": "95aac8477c5192879679e127a543906c9197524f7f0c4ef3d59f58db25066ff3"
+  },
+  "new_codec_expected_checks": 1158,
+  "new_codec_target_result": {
+    "source": "operator debugger capture",
+    "done": 1,
+    "passed": 1,
+    "result": 0,
+    "checks": 1158,
+    "failures": 0,
+    "merkle_result": 0
+  },
+  "agent_built_firmware": false,
+  "agent_executed_c_tests": false,
+  "oracle_source_sha256": {
+    "src/mtc/core.py": "43dc610ee7c8b77ece25a621ddadb621389e80d5f63ee618d99e68954df3bc93",
+    "src/mtc/mtc.c": "70e44ccc6ac404ad4db616b506e7f54c21d25e90fd388f9a06159be7ff65ffa2",
+    "src/mtc/trust_anchor_ids.py": "ee762690130b3e533eb78aa5a605d3ed694a7f6b18034fc5973ce7b60ac2cb04",
+    "src/mtc/reference/draft-ietf-plants-merkle-tree-certs-07.txt": "adb411d371dc3474d7cd8c6fc3555bba3e4d6f7b1333cbaa7b0bf86c8925ca74"
+  }
+}

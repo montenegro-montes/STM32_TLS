@@ -1,8 +1,7 @@
 # STM32_TLS
 
 wolfSSL client for NUCLEO-L4R5ZI-P, carrying TLS over LPUART1/ST-LINK VCP.
-Initial baseline for gradually adding standalone and landmark MTC authentication.
-This import does not yet add MTC support to wolfSSL.
+The current increments add offline MTC validation and standalone and landmark TLS network clients awaiting real-handshake validation.
 
 ## Contents
 
@@ -11,7 +10,7 @@ This import does not yet add MTC support to wolfSSL.
 | `firmware/wolfSSL_TLS13/` | STM32CubeIDE project, HAL/CMSIS, configuration, cryptographic tests, and classical/hybrid TLS clients |
 | `third_party/wolfssl/` | wolfSSL submodule pinned to the baseline commit |
 | `host/` | UART bridge v3, Python servers, generators, and public fixtures |
-| `docker/` | Prepared Dockerfile, manual-attempt runner, and operator instructions; not yet executed |
+| `docker/` | Dockerfile, manual-attempt runner, and operator instructions |
 | `docs/` | Provenance, validation limits, and import manifest |
 
 ## Clone the repository
@@ -38,15 +37,20 @@ The wolfSSL paths in CubeIDE are relative to `${ProjDirPath}`; the additional
 Eclipse SHA-256 link also points to the repository copy.
 
 The project retains `WOLFSSL_USER_SETTINGS` and `Core/Inc/user_settings.h`.
-`Core/Src/main.c` keeps `LAB_RUN_TLS13=3`: the hybrid client using
+`Core/Src/main.c` supports `LAB_RUN_TLS13=3`: the hybrid client using
 `SecP256r1MLKEM768`, AES-128-GCM, ECDSA/X.509 authentication, hostname checks,
 and validity checks. Modes 2, 1, and 0 retain the X.509 cases, classical client,
 and cryptographic tests. The Release configuration retains the application
 include paths; Debug has fewer include paths in the original baseline and
 needs review before it is used for these applications.
 
-This copy has not been built, imported into CubeIDE, flashed, or tested on the
-board. Verification of this delivery covers static checks and integrity.
+The operator reported all currently available functional scenarios working on
+2026-10-20. The agent has not built/flashed the firmware or independently
+verified the association between source, selected ELF and board contents.
+The operator's debugger capture confirms all 535 offline Merkle checks pass.
+The operator also confirmed all 1,158 proof/entry codec checks and its Merkle
+regression pass. The 109 CA/cosignature checks also passed in the operator's
+mode-6 capture. Mode 7 also passed: 1,593 complete-credential checks, zero failures.
 
 ## Interactive scenario menu
 
@@ -64,8 +68,50 @@ exists; other builds remain selectable.
 Firmware builds, flashing, and resets remain manual. Each attempt requires a
 new reset after the server becomes ready and an explicit menu confirmation.
 See [the Docker guide](docker/README.md#interactive-host-menu) for the full flow,
-logs, and manual checks. The latest host coordination changes require operator
-runtime validation; no image rebuild is needed for these host-only changes.
+logs, and manual checks. The operator has confirmed the host coordination flow;
+no image rebuild is needed for host-only changes.
+
+## Validated increment: MTC Merkle core
+
+A bounded wolfCrypt implementation and offline board self-test are prepared in
+`firmware/wolfSSL_TLS13/mtc_core/`. Run `./bin/stm32-lab --mtc-merkle-help`
+for instructions without opening serial or Docker. Build the repository project
+with `LAB_RUN_TLS13=4` and inspect `mtc_selftest_*` after its final breakpoint.
+See [the increment procedure](docs/mtc-merkle-step.md) for expected values,
+acceptance, regressions and rollback. This is a shared primitive; standalone and landmark network clients are installed
+in modes 9 and 13 for validation.
+
+## Validated increment: MTC proof/entry codec
+
+The bounded proof parser and v3 log-entry reconstructor are prepared in
+`firmware/wolfSSL_TLS13/mtc_core/`. Run `./bin/stm32-lab --mtc-codec-help`
+for the offline procedure, or select `p` in the menu. Build/flash manually with
+`LAB_RUN_TLS13=5`, then inspect `mtc_codec_*` at the final breakpoint.
+Mode 5 reruns the validated 535-check Merkle regression before the codec tests.
+See [the codec procedure](docs/mtc-codec-step.md) for expected counts, public
+fixture provenance, local limits and rollback. No Docker image rebuild is
+needed. Successful parsing/inclusion does not authenticate a CA or cosignature.
+
+## Validated increment: MTC CA and cosignatures
+
+A pinned direct-root P-256/SHA-256 authority loader and two-required-signer
+subtree verifier are prepared in `mtc_core/`. Select firmware mode 6, build/flash
+manually and inspect `mtc_auth_*` after its final breakpoint. No host process or
+Docker image rebuild is needed. `./bin/stm32-lab --mtc-auth-help` and menu option
+`a` show the procedure. See [the CA/cosignature increment](docs/mtc-auth-step.md)
+for trust pins, the explicit offline fixture clock, expected counts and limits.
+This stage does not yet validate a complete MTC server identity or enable TLS.
+
+## Validated complete standalone server credential
+
+The restricted standalone credential verifier binds the expected SAN DNS name,
+server purpose, leaf dates, issuer, serial/log, local revocation ranges and peer
+key to the authenticated Merkle root and required cosignatures. Select firmware
+mode 7, build/flash manually, and inspect `mtc_cred_*` at its final breakpoint.
+No host process is required. `./bin/stm32-lab --mtc-credential-help` and menu tool
+`c` show the [procedure](docs/mtc-credential-step.md). Numbered menu scenario 7
+uses network firmware mode 9; firmware mode 7 is the offline self-test.
+Credential verification does not prove TLS key possession or negotiation.
 
 ## Laboratory on the Mac
 
@@ -110,7 +156,7 @@ default hybrid mode. The hybrid case requires OpenSSL with support for
 `SecP256r1MLKEM768`, `s_server -rev`, and the client's parameters; parameterized
 packaging is prepared in [docker/README.md](docker/README.md), including the
 classical cases, hybrid positive case, repetitions, and future MTC server
-arguments. These Docker files have not been built or tested.
+arguments. The operator reported the existing Docker-backed functional cases working.
 
 `generate_certs.py` and `generate_verification_fixtures.py` remain explicit
 tools: they were not run during the import and reject existing directories.
@@ -139,3 +185,56 @@ not new executions of this copy. No performance, peak-memory, or energy
 measurement campaign has been validated.
 
 The notices and licenses from ST/CMSIS and the wolfSSL submodule are preserved.
+
+## TLS adapter: offline mode 8
+
+The approved adapter is applied to the active project. Its [mode-8 procedure](docs/mtc-tls-step.md)
+checks 19 local cases / 316 assertions and reruns the validated credential tests.
+The two port files now include pinned upstream sources through short wrappers;
+the wolfSSL submodule and native CertificateVerify/Finished implementations are preserved.
+No host process is needed. Use `./bin/stm32-lab --mtc-tls-help` or menu tool `t`.
+The operator confirmed mode 8 on the board: 316 checks, zero failures, result 0.
+The selected mode is now 9 for the first real standalone MTC TLS attempt; network validation remains pending.
+The original [proposal](proposals/mtc-tls-adapter/README.md) is retained as historical review material.
+
+## Standalone MTC network: mode 9
+
+The P-256 client and manual host launcher are installed. Follow the
+[mode-9 procedure](docs/mtc-network-step.md). Use menu scenario 7 or
+`./bin/stm32-mtc --server-key /path/to/matching-key.pem --run --mode8-verified`.
+The repository Release ELF is selected by default. No Docker rebuild is required
+for these host/firmware additions if the existing image has the MTC backend.
+Mode 8 passed on an earlier source snapshot; mode 9, hybrid MTC, landmark
+network operation and energy measurement remain unvalidated. The launcher does not build/flash or infer client PASS from server status.
+
+## Landmark foundation: offline mode 10
+
+A bounded pinned MTS1 store, exact landmark-ID encoding and entry membership
+checks are prepared. See [the offline procedure](docs/mtc-landmark-step.md).
+Use `./bin/stm32-lab --mtc-landmark-help` or menu tool `l`. Planned acceptance
+is 440 checks plus earlier regressions; no tests have been run by the agent.
+Firmware mode 9 remains selected. This does not enable landmark certificates
+or landmark TLS, and generates no timing/energy results.
+
+## Complete landmark credential: offline mode 11
+
+The full restricted landmark credential verifier and 1308 planned checks are
+prepared. It shares identity/date/purpose/revocation/key checks with standalone,
+then requires exact individual selection and pinned-root membership. See
+[the mode-11 procedure](docs/mtc-landmark-credential-step.md). Source/test acceptance remains pending.
+Rerun mode 8 after this shared-parser extraction before the network attempts.
+Mode 9 remains selected; use `./bin/stm32-lab --phases-help` for the full queue.
+Landmark TLS is prepared in modes 12 and 13; time/energy measurements are pending.
+
+## Communication and timing evidence
+
+See [capture files, timing boundaries and manual acceptance](docs/communication-evidence.md).
+
+
+## STM32 landmark TLS candidate
+
+Offline firmware mode 12 checks the landmark TLS adapter. Firmware mode 13
+uses the independently pinned laboratory subtree store and the real TLS 1.3
+client. Numbered menu scenarios 9 and 10 select landmark P-256 and hybrid.
+The target build, network handshake and client verdict are still pending;
+follow [the landmark TLS procedure](docs/mtc-landmark-tls-step.md).
