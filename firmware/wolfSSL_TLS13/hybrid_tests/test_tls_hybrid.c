@@ -10,6 +10,12 @@
 #include <wolfssl/error-ssl.h>
 #include <string.h>
 
+volatile LabPhaseTiming tls_hybrid_timing;
+static LabPhaseClock tls_hybrid_phase_clock;
+#define PHASE_BEGIN() lab_phase_begin(&tls_hybrid_timing,&tls_hybrid_phase_clock)
+#define PHASE_NEXT(n) lab_phase_next(&tls_hybrid_timing,&tls_hybrid_phase_clock,(n))
+#define PHASE_FINISH() lab_phase_finish(&tls_hybrid_timing,&tls_hybrid_phase_clock)
+
 volatile int tls_hybrid_result = -999, tls_hybrid_error = 0, tls_hybrid_stage = 0;
 volatile int tls_hybrid_time_result = -999, tls_hybrid_verify_result = -999;
 volatile uint32_t tls_hybrid_done = 0, tls_hybrid_handshake_ok = 0;
@@ -57,23 +63,28 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     unsigned int offset;
     uint32_t start;
     int groups[1] = {WOLFSSL_SECP256R1MLKEM768};
+    PHASE_BEGIN();
     tls_hybrid_result = -999; tls_hybrid_error = 0; tls_hybrid_done = 0;
     tls_hybrid_group_ok = tls_hybrid_application_ok = tls_hybrid_passed = 0;
     tls_hybrid_group[0] = 0;
     tls_hybrid_handshake_ok = 0; tls_hybrid_verify_result = -999;
     tls_hybrid_time_result = -999;
     tls_hybrid_version[0] = tls_hybrid_cipher[0] = 0;
+    PHASE_NEXT(1);
     tls_hybrid_stage = 1; /* IRQ transport and laboratory clock bootstrap. */
     if (uart_tls_io_start(&lab_uart, uart) != HAL_OK) {
         result = -11003; goto cleanup;
     }
     io_started = 1;
+    PHASE_NEXT(2);
     tls_hybrid_time_result = uart_tls_time_sync(&lab_uart);
     if (tls_hybrid_time_result != 0) { result = -11004; goto cleanup; }
+    PHASE_NEXT(3);
     tls_hybrid_stage = 2;
     ret = wolfSSL_Init();
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     initialized = 1;
+    PHASE_NEXT(5);
     tls_hybrid_stage = 3;
     ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     if (ctx == NULL) goto cleanup;
@@ -82,10 +93,12 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
     ret = wolfSSL_CTX_set_cipher_list(ctx, "TLS13-AES128-GCM-SHA256");
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
+    PHASE_NEXT(4);
     tls_hybrid_stage = 4;
     ret = wolfSSL_CTX_load_verify_buffer(ctx, lab_ca_der,
         (long)sizeof(lab_ca_der), WOLFSSL_FILETYPE_ASN1);
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
+    PHASE_NEXT(5);
     tls_hybrid_stage = 5;
     ssl = wolfSSL_new(ctx);
     if (ssl == NULL) goto cleanup;
@@ -100,6 +113,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     ret = wolfSSL_UseKeyShare(ssl, WOLFSSL_SECP256R1MLKEM768);
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
+    PHASE_NEXT(6);
     tls_hybrid_stage = 6;
     start = HAL_GetTick();
     for (;;) {
@@ -109,6 +123,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
         if (!retryable(ssl, ret)) goto cleanup;
     }
     tls_hybrid_handshake_ok = 1;
+    PHASE_NEXT(7);
     tls_hybrid_stage = 7;
     copy_name(tls_hybrid_group, sizeof(tls_hybrid_group), wolfSSL_get_curve_name(ssl));
     if (strcmp(tls_hybrid_group, "SecP256r1MLKEM768") != 0) {
@@ -127,6 +142,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
         strcmp(tls_hybrid_cipher, "TLS13-AES128-GCM-SHA256") != 0) {
         result = -13007; goto cleanup;
     }
+    PHASE_NEXT(8);
     tls_hybrid_stage = 8;
     offset = 0; start = HAL_GetTick();
     while (offset < sizeof(request) - 1u) {
@@ -136,6 +152,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
         if (ret > 0) offset += (unsigned int)ret;
         else if (!retryable(ssl, ret)) goto cleanup;
     }
+    PHASE_NEXT(9);
     tls_hybrid_stage = 9;
     offset = 0; start = HAL_GetTick();
     while (offset < sizeof(response)) {
@@ -149,6 +166,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
         result = -11002; goto cleanup;
     }
     tls_hybrid_application_ok = 1;
+    PHASE_NEXT(10);
     tls_hybrid_stage = 10;
     start = HAL_GetTick();
     for (;;) {
@@ -162,6 +180,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     tls_hybrid_error = 0;
     tls_hybrid_stage = 11;
 cleanup:
+    PHASE_NEXT(11);
     if (result == 0 && (lab_uart.rx_fault != 0 || lab_uart.overflow_count != 0)) {
         result = -13008; tls_hybrid_stage = 12;
     }
@@ -174,6 +193,7 @@ cleanup:
     }
     tls_hybrid_result = result;
     tls_hybrid_passed = (result == 0);
+    PHASE_FINISH();
     tls_hybrid_done = 1;
     return result;
 }
@@ -183,9 +203,11 @@ cleanup:
 int tls_hybrid_run(UART_HandleTypeDef* uart)
 {
     (void)uart;
+    PHASE_BEGIN();
     tls_hybrid_group_ok = tls_hybrid_application_ok = tls_hybrid_passed = 0;
     tls_hybrid_handshake_ok = 0;
     tls_hybrid_result = -13010; /* Hybrid support disabled. Never PASS. */
+    PHASE_FINISH();
     tls_hybrid_done = 1;
     return tls_hybrid_result;
 }

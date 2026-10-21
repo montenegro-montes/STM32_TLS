@@ -8,6 +8,12 @@
 #include <wolfssl/error-ssl.h>
 #include <string.h>
 
+volatile LabPhaseTiming lab_tls_timing;
+static LabPhaseClock lab_tls_phase_clock;
+#define PHASE_BEGIN() lab_phase_begin(&lab_tls_timing,&lab_tls_phase_clock)
+#define PHASE_NEXT(n) lab_phase_next(&lab_tls_timing,&lab_tls_phase_clock,(n))
+#define PHASE_FINISH() lab_phase_finish(&lab_tls_timing,&lab_tls_phase_clock)
+
 volatile int lab_tls_result = -999, lab_tls_error = 0, lab_tls_stage = 0;
 volatile int lab_tls_time_result = -999, lab_tls_verify_result = -999;
 volatile uint32_t lab_tls_done = 0, lab_tls_handshake_ok = 0;
@@ -47,21 +53,26 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     unsigned int offset;
     uint32_t start;
     int groups[1] = {WOLFSSL_ECC_SECP256R1};
+    PHASE_BEGIN();
     lab_tls_result = -999; lab_tls_error = 0; lab_tls_done = 0;
     lab_tls_handshake_ok = 0; lab_tls_verify_result = -999;
     lab_tls_time_result = -999;
     lab_tls_version[0] = lab_tls_cipher[0] = 0;
+    PHASE_NEXT(1);
     lab_tls_stage = 1; /* IRQ transport and laboratory clock bootstrap. */
     if (uart_tls_io_start(&lab_uart, uart) != HAL_OK) {
         result = -11003; goto cleanup;
     }
     io_started = 1;
+    PHASE_NEXT(2);
     lab_tls_time_result = uart_tls_time_sync(&lab_uart);
     if (lab_tls_time_result != 0) { result = -11004; goto cleanup; }
+    PHASE_NEXT(3);
     lab_tls_stage = 2;
     ret = wolfSSL_Init();
     if (ret != WOLFSSL_SUCCESS) { lab_tls_error = ret; goto cleanup; }
     initialized = 1;
+    PHASE_NEXT(5);
     lab_tls_stage = 3;
     ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     if (ctx == NULL) goto cleanup;
@@ -70,10 +81,12 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
     ret = wolfSSL_CTX_set_cipher_list(ctx, "TLS13-AES128-GCM-SHA256");
     if (ret != WOLFSSL_SUCCESS) { lab_tls_error = ret; goto cleanup; }
+    PHASE_NEXT(4);
     lab_tls_stage = 4;
     ret = wolfSSL_CTX_load_verify_buffer(ctx, lab_ca_der,
         (long)sizeof(lab_ca_der), WOLFSSL_FILETYPE_ASN1);
     if (ret != WOLFSSL_SUCCESS) { lab_tls_error = ret; goto cleanup; }
+    PHASE_NEXT(5);
     lab_tls_stage = 5;
     ssl = wolfSSL_new(ctx);
     if (ssl == NULL) goto cleanup;
@@ -88,6 +101,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { lab_tls_error = ret; goto cleanup; }
     ret = wolfSSL_UseKeyShare(ssl, WOLFSSL_ECC_SECP256R1);
     if (ret != WOLFSSL_SUCCESS) { lab_tls_error = ret; goto cleanup; }
+    PHASE_NEXT(6);
     lab_tls_stage = 6;
     start = HAL_GetTick();
     for (;;) {
@@ -96,6 +110,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
         if (ret == WOLFSSL_SUCCESS) break;
         if (!retryable(ssl, ret)) goto cleanup;
     }
+    PHASE_NEXT(7);
     lab_tls_stage = 7;
     /* Successful connect with VERIFY_PEER, hostname check and no override
      * callback is the verification evidence; no OpenSSL-extra API required. */
@@ -106,6 +121,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
         result = -11005; goto cleanup;
     }
     lab_tls_handshake_ok = 1;
+    PHASE_NEXT(8);
     lab_tls_stage = 8;
     offset = 0; start = HAL_GetTick();
     while (offset < sizeof(request) - 1u) {
@@ -115,6 +131,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
         if (ret > 0) offset += (unsigned int)ret;
         else if (!retryable(ssl, ret)) goto cleanup;
     }
+    PHASE_NEXT(9);
     lab_tls_stage = 9;
     offset = 0; start = HAL_GetTick();
     while (offset < sizeof(response)) {
@@ -127,6 +144,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     if (memcmp(response, expected, sizeof(response)) != 0) {
         result = -11002; goto cleanup;
     }
+    PHASE_NEXT(10);
     lab_tls_stage = 10;
     start = HAL_GetTick();
     for (;;) {
@@ -140,6 +158,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     lab_tls_error = 0;
     lab_tls_stage = 11;
 cleanup:
+    PHASE_NEXT(11);
     if (ssl != NULL) wolfSSL_free(ssl);
     if (ctx != NULL) wolfSSL_CTX_free(ctx);
     if (initialized) (void)wolfSSL_Cleanup();
@@ -148,6 +167,7 @@ cleanup:
         lab_tls_stage = 12;
     }
     lab_tls_result = result;
+    PHASE_FINISH();
     lab_tls_done = 1;
     return result;
 }

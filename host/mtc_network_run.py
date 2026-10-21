@@ -60,6 +60,9 @@ def print_client_checks(manifest,profile):
         print(f'  {name:<38} {value}')
     if profile=='landmark':print('  mtc_net_landmark_store_result           0')
     print('  mtc_net_negotiated_group must equal mtc_net_requested_group for the chosen build.')
+    print('  TARGET WALL TIMING (both modes 9 and 13), read only once mtc_net_done=1:')
+    print('  mtc_net_phase_elapsed_ms[0..11], mtc_net_phase_observed_mask, mtc_net_total_elapsed_ms')
+    print('  Phase 6 includes UART waits. Save observed debugger values with this attempt.')
     print('  Host/server status alone is not a client PASS.')
 
 

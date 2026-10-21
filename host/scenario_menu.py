@@ -69,6 +69,12 @@ def expected_client_state(scenario):
                              ('tls_hybrid_application_ok', 1),
                              ('tls_hybrid_passed', 1), ('tls_hybrid_result', 0)):
             print(f'  {label:<30} = {value}')
+    timing = 'tls_verify_timing' if scenario[2] == 'P-256' else 'tls_hybrid_timing'
+    print('\n  TARGET WALL TIMING - read observed values after the final breakpoint:')
+    print('  ' + timing + '.done must be 1 before reading timings.')
+    print('  ' + timing + '.elapsed_ms[0..11], .observed_mask, .total_elapsed_ms')
+    print('  Phase 6 = handshake including UART waits; 8/9 = application; 10 = shutdown.')
+    print('  Unobserved phases are UINT32_MAX; do not replace them with zero.')
     print('\n  Server exit status alone does not establish a client PASS.')
 
 

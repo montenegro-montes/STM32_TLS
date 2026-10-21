@@ -1,6 +1,8 @@
 #ifndef TEST_TLS_VERIFICATION_H
 #define TEST_TLS_VERIFICATION_H
 #include "main.h"
+#include "lab_phase_timing.h"
+extern volatile LabPhaseTiming tls_verify_timing;
 #define TLS_VERIFY_VALID       0
 #define TLS_VERIFY_WRONG_CA    1
 #define TLS_VERIFY_WRONG_NAME  2

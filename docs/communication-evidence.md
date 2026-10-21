@@ -115,7 +115,7 @@ No measurement is claimed by preparing a template or by recording expected value
 
 ## Minimal manual acceptance
 
-1. Rebuild/flash mode 9 to include phase counters; preserve the ELF identity.
+1. Rebuild/flash the selected network mode with its phase counters; preserve the ELF identity.
 2. Start the usual menu or standalone launcher. Confirm that PCAP becomes ready
    before allowing the attempt; if not, resolve the diagnostic first.
 3. Reset once after server readiness, let the board run, and confirm as usual.
@@ -126,3 +126,45 @@ No measurement is claimed by preparing a template or by recording expected value
 6. Verify byte-stream/PCAP association and malformed-frame reconstruction offline.
    Repeat positive/negative/X.509/hybrid regression checks through the new capture
    path before using it for a measurement campaign.
+
+## Coverage for all network clients
+
+UART/PCAP uses the same Bridge and execute_attempt for X.509 menu cases and
+both MTC profiles. Firmware mode 13 calls the same measured network_run as
+mode 9, so both already expose mtc_net_phase_elapsed_ms,
+mtc_net_phase_observed_mask and mtc_net_total_elapsed_ms. For landmark,
+phase 4 includes authenticated landmark-store import as well as authority load.
+The selected mode and key-exchange group are not changed by this increment.
+
+X.509 modes now expose separate volatile timing structs:
+
+| Firmware mode | Debugger timing values |
+| --- | --- |
+| 1, classical X.509 client | lab_tls_timing |
+| 2, X.509 certificate verification | tls_verify_timing |
+| 3, hybrid X.509 | tls_hybrid_timing |
+| 9, standalone MTC | existing mtc_net_* timing variables |
+| 13, landmark MTC | same existing mtc_net_* timing variables |
+
+For each X.509 struct inspect .elapsed_ms[0..11], .observed_mask,
+.total_elapsed_ms and .done at the existing final breakpoint. Require both
+the client done flag and timing.done=1. The phase numbers match the table
+above. X.509 phase 4 means loading the conventional CA; phase 5 can be visited
+twice (context creation and peer setup) and accumulates both intervals.
+Handshake, application and shutdown phases remain 6, 8/9 and 10.
+Unreached phases stay UINT32_MAX with the observation bit clear.
+
+Mode 2 valid copies lab_tls_timing from its delegated positive client; its
+wrapper duration is not added. Expected certificate rejections can have valid
+phase-6 timing while handshake_ok=0. Rejections have no application or clean
+TLS shutdown measurements; these phases must remain absent. The disabled
+hybrid branch resets timing and records only the short disabled-return path.
+
+Source instrumentation for X.509 is installed but has not been built or run on
+the target. Only the shared timing helper was exercised in a standalone host
+C test with a simulated tick (accumulation, absent/zero phases, early finish,
+wraparound and repeated calls). That test does not validate the firmware build
+or HAL timing accuracy. Rebuild/flash each desired mode, then repeat its normal
+positive/negative regression and preserve the debugger observations manually.
+No automatic target-metrics telemetry or isolated cryptographic CPU timing is
+added. Existing live capture acceptance remains scoped to its recorded runs.

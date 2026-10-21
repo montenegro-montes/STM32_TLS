@@ -16,6 +16,12 @@
 #error "The verification tests require certificates and validity checks enabled"
 #endif
 extern UartTlsIo lab_uart; /* Reuse existing static transport, no second ISR owner. */
+volatile LabPhaseTiming tls_verify_timing;
+static LabPhaseClock tls_verify_phase_clock;
+#define PHASE_BEGIN() lab_phase_begin(&tls_verify_timing,&tls_verify_phase_clock)
+#define PHASE_NEXT(n) lab_phase_next(&tls_verify_timing,&tls_verify_phase_clock,(n))
+#define PHASE_FINISH() lab_phase_finish(&tls_verify_timing,&tls_verify_phase_clock)
+
 volatile int tls_verify_case = TLS_VERIFY_VALID;
 volatile int tls_verify_executed_case = -999;
 volatile int tls_verify_result = -999, tls_verify_stage = 0;
@@ -41,6 +47,7 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
     int initialized = 0, io_started = 0;
     int groups[1] = {WOLFSSL_ECC_SECP256R1};
     uint32_t start;
+    PHASE_BEGIN();
     tls_verify_executed_case = selected;
     tls_verify_done = tls_verify_passed = tls_verify_handshake_ok = 0;
     tls_verify_result = tls_verify_actual_error = tls_verify_time_result = -999;
@@ -55,14 +62,17 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
         default:
             tls_verify_expected_error = -999;
             tls_verify_result = TV_INVALID_CASE;
+            PHASE_FINISH();
             tls_verify_done = 1;
             return tls_verify_result;
     }
     tls_verify_expected_error = expected;
     /* Positive control reuses the client that already passed PING/PONG+shutdown. */
     if (selected == TLS_VERIFY_VALID) {
+        PHASE_NEXT(1);
         tls_verify_stage = 1;
         ret = lab_tls_run(uart);
+        tls_verify_timing = lab_tls_timing; /* Same measured positive-client interval. */
         tls_verify_actual_error = lab_tls_error;
         tls_verify_time_result = lab_tls_time_result;
         tls_verify_handshake_ok = lab_tls_handshake_ok;
@@ -71,17 +81,21 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
                   ? 0 : TV_SETUP_FAILURE;
         goto verdict;
     }
+    PHASE_NEXT(1);
     tls_verify_stage = 1;
     if (uart_tls_io_start(&lab_uart, uart) != HAL_OK) {
         result = TV_TRANSPORT_FAILURE; goto cleanup;
     }
     io_started = 1;
+    PHASE_NEXT(2);
     tls_verify_time_result = uart_tls_time_sync(&lab_uart);
     if (tls_verify_time_result != 0) goto cleanup;
+    PHASE_NEXT(3);
     tls_verify_stage = 2;
     ret = wolfSSL_Init();
     if (ret != WOLFSSL_SUCCESS) { tls_verify_actual_error = ret; goto cleanup; }
     initialized = 1;
+    PHASE_NEXT(5);
     tls_verify_stage = 3;
     ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     if (ctx == NULL) goto cleanup;
@@ -90,10 +104,12 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
     wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
     ret = wolfSSL_CTX_set_cipher_list(ctx, "TLS13-AES128-GCM-SHA256");
     if (ret != WOLFSSL_SUCCESS) { tls_verify_actual_error = ret; goto cleanup; }
+    PHASE_NEXT(4);
     tls_verify_stage = 4;
     ret = wolfSSL_CTX_load_verify_buffer(ctx, lab_ca_der,
         (long)sizeof(lab_ca_der), WOLFSSL_FILETYPE_ASN1);
     if (ret != WOLFSSL_SUCCESS) { tls_verify_actual_error = ret; goto cleanup; }
+    PHASE_NEXT(5);
     tls_verify_stage = 5;
     ssl = wolfSSL_new(ctx);
     if (ssl == NULL) goto cleanup;
@@ -108,6 +124,7 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { tls_verify_actual_error = ret; goto cleanup; }
     ret = wolfSSL_UseKeyShare(ssl, WOLFSSL_ECC_SECP256R1);
     if (ret != WOLFSSL_SUCCESS) { tls_verify_actual_error = ret; goto cleanup; }
+    PHASE_NEXT(6);
     tls_verify_stage = 6;
     start = HAL_GetTick();
     for (;;) {
@@ -129,6 +146,7 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
         break;
     }
 cleanup:
+    PHASE_NEXT(11);
     if (lab_uart.rx_fault || lab_uart.overflow_count) result = TV_TRANSPORT_FAILURE;
     if (ssl != NULL) wolfSSL_free(ssl);
     if (ctx != NULL) wolfSSL_CTX_free(ctx);
@@ -141,6 +159,7 @@ verdict:
     tls_verify_result = result;
     tls_verify_passed = result == 0 ? 1u : 0u;
     if (result == 0) tls_verify_stage = 8;
+    if (selected != TLS_VERIFY_VALID) PHASE_FINISH();
     tls_verify_done = 1;
     return result;
 }
