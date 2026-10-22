@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """UART bridge v3 with exclusive serial access and optional attempt control.
 
-The UART wire format is unchanged. Structured host events are evidence, not
-STM32 acceptance verdicts or measurements of target compute time/energy.
+The v3 UART frame format carries a post-run client report. Structured bridge
+events preserve that self-report; server events are not STM32 verdicts or
+measurements of target compute time/energy.
 """
 import argparse
 from contextlib import nullcontext
@@ -20,7 +21,7 @@ import termios
 import time
 from session_control import SessionControl
 from evidence import Evidence, stamp
-from uart_frames import HELLO, TIME, ACK, DATA, Decoder, encode
+from uart_frames import HELLO, TIME, ACK, DATA, REPORT, Decoder, encode, parse_report
 
 
 def event(name, **fields):
@@ -129,6 +130,19 @@ def run_port(args, serial, evidence):
                             if len(queued) > 131072:
                                 close_tcp('TCP uplink queue exceeded bound')
                                 state = 'WAIT_BOOT'
+                    elif kind == REPORT:
+                        try:
+                            report = parse_report(payload)
+                        except ValueError as exc:
+                            event('client_report_rejected', reason=str(exc), **context())
+                        else:
+                            if (attempt_id is None or boot is None or session is None or
+                                report['boot_id'] != boot.hex() or
+                                report['session_id'] != session.hex() or
+                                state not in ('ACTIVE', 'WAIT_BOOT')):
+                                event('client_report_rejected', reason='Session mismatch', **context())
+                            else:
+                                event('client_report', attempt_id=attempt_id, report=report)
                 if decoder.errors != observed_errors:
                     observed_errors = decoder.errors
                     event('framing_errors', count=observed_errors, attempt_id=attempt_id)

@@ -12,6 +12,7 @@
 #define UART_TLS_F_TIME 2u
 #define UART_TLS_F_ACK 3u
 #define UART_TLS_F_DATA 4u
+#define UART_TLS_F_REPORT 5u
 /* Foreground owns the frame parser; ISR only produces raw ring bytes. */
 typedef struct {
     UART_HandleTypeDef* uart;

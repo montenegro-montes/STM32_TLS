@@ -1,9 +1,10 @@
-/* MTC TLS network client; target interoperability validation pending. */
+/* MTC TLS network client. */
 #include "mtc_network_client.h"
 #include "mtc_network_native.h"
 #include "mtc_tls_landmark.h"
 #include "uart_tls_io.h"
 #include "uart_tls_time.h"
+#include "lab_trace.h"
 #include <wolfssl/error-ssl.h>
 #include <string.h>
 #if !defined(WOLFSSL_TLS13) || defined(NO_CERTS) || defined(NO_ASN_TIME)
@@ -29,6 +30,7 @@ static MtcTlsConfig binding;
 static char dns[MTC_CRED_MAX_DNS+1];
 static int busy;
 volatile uint32_t mtc_net_profile=0;
+volatile uint32_t mtc_net_group_profile=0;
 volatile int mtc_net_landmark_store_result=-999;
 /* Inclusive target wall times at HAL tick resolution, NOT CPU-only timings.
  * Arrays use the existing stage numbers. UINT32_MAX means not observed. */
@@ -89,7 +91,7 @@ static void reset_evidence(void)
 {
     unsigned phase;
     mtc_net_done=mtc_net_passed=mtc_net_stage=mtc_net_failure_stage=0;
-    mtc_net_profile=0;mtc_net_landmark_store_result=-999;
+    mtc_net_profile=0;mtc_net_group_profile=0;mtc_net_landmark_store_result=-999;
     for (phase=0;phase<12u;++phase) mtc_net_phase_elapsed_ms[phase]=UINT32_MAX;
     mtc_net_phase_observed_mask=0;
     mtc_net_total_elapsed_ms=0;
@@ -142,6 +144,7 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
 #endif
     } else { result=MTC_NETWORK_ERR_ARGUMENT; goto finish; }
     mtc_net_requested_group=(uint32_t)group;
+    mtc_net_group_profile=(uint32_t)config->group;
     memcpy(dns,config->expected_dns,config->expected_dns_len); dns[config->expected_dns_len]=0;
     timed_stage(1);
     if (uart_tls_io_start(&lab_uart,uart)!=HAL_OK) { result=MTC_NETWORK_ERR_UART; goto finish; }
@@ -150,18 +153,23 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
     mtc_net_time_result=uart_tls_time_sync(&lab_uart);
     if (mtc_net_time_result || !current_clock(NULL)) { result=MTC_NETWORK_ERR_UART; goto finish; }
     timed_stage(3);
+    lab_trace_mark(LAB_EV_TIME_READY);
     ret=wolfSSL_Init();
     if (ret!=WOLFSSL_SUCCESS) { mtc_net_native_error=ret; goto finish; }
     initialized=1; timed_stage(4);
+    lab_trace_mark(LAB_EV_AUTHORITY_BEGIN);
     mtc_net_authority_result=mtc_authority_authenticate(
         config->representation_root.data,config->representation_root.len,
         config->ca_certificate.data,config->ca_certificate.len,
         config->authority_config.data,config->authority_config.len,
         config->pins,current_clock(NULL),&auth_work,&authority);
+    lab_trace_mark(LAB_EV_AUTHORITY_END);
     if (mtc_net_authority_result) { result=mtc_net_authority_result; goto finish; }
     if(provision){
+        lab_trace_mark(LAB_EV_LANDMARK_IMPORT_BEGIN);
         mtc_net_landmark_store_result=mtc_landmark_import(&authority,provision,mts1,
             mts1_len,current_clock(NULL),&landmark_store);
+        lab_trace_mark(LAB_EV_LANDMARK_IMPORT_END);
         if(mtc_net_landmark_store_result){result=mtc_net_landmark_store_result;goto finish;}
     }
     timed_stage(5);
@@ -190,12 +198,14 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
                   mtc_tls_bind(ssl,&binding);
     if (ret) { mtc_net_adapter_result=ret; result=ret; goto finish; }
     bound=1; timed_stage(6); start=HAL_GetTick();
+    lab_trace_mark(LAB_EV_CONNECT_BEGIN);
     for (;;) {
         if (expired(start,config->phase_timeout_ms)) { result=MTC_NETWORK_ERR_TIMEOUT; goto finish; }
         ret=wolfSSL_connect(ssl);
         if (ret==WOLFSSL_SUCCESS) break;
         if (!retryable(ssl,ret)) goto finish;
     }
+    lab_trace_mark(LAB_EV_CONNECT_END);
     timed_stage(7); observe(ssl,bound);
     copy_text(mtc_net_version,sizeof(mtc_net_version),wolfSSL_get_version(ssl));
     copy_text(mtc_net_cipher,sizeof(mtc_net_cipher),wolfSSL_get_cipher(ssl));
@@ -212,6 +222,7 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
     if (native.named_group!=(unsigned)group) { result=MTC_NETWORK_ERR_GROUP; goto finish; }
     mtc_net_group_ok=1;
     timed_stage(8); offset=0; start=HAL_GetTick();
+    lab_trace_mark(LAB_EV_CHECKS_END);
     while (offset<sizeof(request)-1) {
         if (expired(start,config->phase_timeout_ms)) { result=MTC_NETWORK_ERR_TIMEOUT; goto finish; }
         ret=wolfSSL_write(ssl,request+offset,(int)(sizeof(request)-1-offset));
@@ -227,6 +238,7 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
     }
     if (memcmp(response,expected,sizeof(response))) { result=MTC_NETWORK_ERR_APPLICATION; goto finish; }
     mtc_net_application_ok=1;
+    lab_trace_mark(LAB_EV_APPLICATION_END);
     timed_stage(10); start=HAL_GetTick();
     for (;;) {
         if (expired(start,config->phase_timeout_ms)) { result=MTC_NETWORK_ERR_TIMEOUT; goto finish; }

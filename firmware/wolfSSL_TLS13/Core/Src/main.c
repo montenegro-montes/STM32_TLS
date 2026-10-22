@@ -34,6 +34,7 @@
 #include "test_mtc_landmark_credential.h"
 #include "test_mtc_tls_landmark.h"
 #include "mtc_network_client.h"
+#include "lab_trace.h"
 /* USER CODE END Includes */
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
@@ -47,7 +48,8 @@
  * 7 = offline standalone credential; 6 = offline MTC CA/cosignatures;
  * 5 = offline MTC codec;
  * 4 = offline MTC Merkle;
- * 3 = hybrid TLS; 2 = X.509 cases;
+ * 3 = hybrid TLS;
+ * 2 = X.509 cases;
  * 1 = classical TLS; 0 = existing crypto tests and UART echo. */
 #define LAB_RUN_TLS13 9
 /* USER CODE END PD */
@@ -59,6 +61,8 @@ UART_HandleTypeDef hlpuart1;
 RNG_HandleTypeDef hrng;
 /* USER CODE BEGIN PV */
 /* Test variables are defined in the crypto_tests modules; declared in the header. */
+extern UartTlsIo lab_uart;
+volatile int lab_trace_report_result = -999;
 /* USER CODE END PV */
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
@@ -70,6 +74,31 @@ static void MX_LPUART1_UART_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 /* DWT benchmark helpers moved to test_sha256.c. */
+static void finish_network_trace(uint8_t mode, uint8_t group, uint8_t scenario,
+                                 uint8_t passed, int32_t result)
+{
+  uint32_t checks = 0;
+  uint64_t serial = 0;
+  uint8_t signer_mask = 0;
+  if (mode == 9u || mode == 13u) {
+    if (mtc_net_credential_ok) checks |= LAB_CHECK_CREDENTIAL;
+    if (mtc_net_native_certverify_ok) checks |= LAB_CHECK_CERT_VERIFY;
+    if (mtc_net_native_finished_state_ok) checks |= LAB_CHECK_FINISHED;
+    if (mtc_net_group_ok) checks |= LAB_CHECK_GROUP;
+    if (mtc_net_application_ok) checks |= LAB_CHECK_APPLICATION;
+    if (mtc_net_close_ok) checks |= LAB_CHECK_CLOSE;
+    if (mtc_net_cleanup_ok) checks |= LAB_CHECK_CLEANUP;
+    if (mtc_net_offered) checks |= LAB_CHECK_OFFERED;
+    if (mtc_net_available) checks |= LAB_CHECK_AVAILABLE;
+    if (mtc_net_handshake_ok) checks |= LAB_CHECK_HANDSHAKE;
+    serial = mtc_net_serial;
+    signer_mask = (uint8_t)mtc_net_signer_mask;
+  }
+  lab_trace_mark(LAB_EV_RUN_END);
+  lab_trace_report_result = lab_trace_report(&hlpuart1, &lab_uart,
+                                             mode, group, scenario, passed, result,
+                                             checks, serial, signer_mask);
+}
 /* USER CODE END 0 */
 /**
   * @brief  The application entry point.
@@ -95,9 +124,12 @@ int main(void)
   MX_LPUART1_UART_Init();
   /* USER CODE BEGIN 2 */
 #if LAB_RUN_TLS13 == 13
+  lab_trace_begin();
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
   (void)mtc_network_landmark_fixture_run(&hlpuart1, MTC_NETWORK_P256);
+  finish_network_trace(13u, (uint8_t)mtc_net_group_profile, 255u,
+                       (uint8_t)(mtc_net_done && mtc_net_passed), mtc_net_result);
   __NOP(); /* Breakpoint: inspect mtc_net_* and landmark store result. */
 #elif LAB_RUN_TLS13 == 12
   (void)test_mtc_tls_landmark_run();
@@ -109,9 +141,12 @@ int main(void)
   (void)test_mtc_landmark_run();
   __NOP(); /* Breakpoint: inspect mtc_lm_*; no landmark certificate/TLS verdict. */
 #elif LAB_RUN_TLS13 == 9
+  lab_trace_begin();
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
   (void)mtc_network_fixture_run(&hlpuart1, MTC_NETWORK_P256);
+  finish_network_trace(9u, (uint8_t)mtc_net_group_profile, 255u,
+                       (uint8_t)(mtc_net_done && mtc_net_passed), mtc_net_result);
   __NOP(); /* Breakpoint: inspect mtc_net_* after the real TLS exchange. */
 #elif LAB_RUN_TLS13 == 8
   (void)test_mtc_tls_run();
@@ -129,19 +164,28 @@ int main(void)
   (void)test_mtc_merkle_run();
   __NOP(); /* Breakpoint: inspect mtc_selftest_* variables. */
 #elif LAB_RUN_TLS13 == 3
+  lab_trace_begin();
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
   (void)tls_hybrid_run(&hlpuart1);
+  finish_network_trace(3u, 2u, 255u,
+                       (uint8_t)(tls_hybrid_done && tls_hybrid_passed), tls_hybrid_result);
   __NOP(); /* Breakpoint at the end of the hybrid test. */
 #elif LAB_RUN_TLS13 == 2
+  lab_trace_begin();
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
   (void)test_tls_verification_run(&hlpuart1);
+  finish_network_trace(2u, 1u, (uint8_t)tls_verify_executed_case,
+                       (uint8_t)(tls_verify_done && tls_verify_passed), tls_verify_result);
   __NOP(); /* Breakpoint: inspect tls_verify_* variables. */
 #elif LAB_RUN_TLS13 == 1
+  lab_trace_begin();
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
   (void)lab_tls_run(&hlpuart1);
+  finish_network_trace(1u, 1u, 255u,
+                       (uint8_t)(lab_tls_done && lab_tls_result == 0), lab_tls_result);
   __NOP(); /* Breakpoint: inspect lab_tls_* variables. */
 #else
   static const uint8_t uart_test[] = "STM32 UART OK\r\n";

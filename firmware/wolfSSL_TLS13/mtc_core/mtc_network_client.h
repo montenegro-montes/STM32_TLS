@@ -26,6 +26,7 @@ typedef struct {
 #define MTC_NETWORK_ERR_DISABLED (-15009)
 
 extern volatile uint32_t mtc_net_profile; /* 1 standalone, 2 landmark */
+extern volatile uint32_t mtc_net_group_profile; /* 1 P-256, 2 hybrid */
 extern volatile int mtc_net_landmark_store_result;
 extern volatile uint32_t mtc_net_done, mtc_net_passed, mtc_net_stage, mtc_net_failure_stage;
 extern volatile uint32_t mtc_net_handshake_ok, mtc_net_credential_ok, mtc_net_application_ok;

@@ -1,4 +1,5 @@
 #include "mtc_credential_internal.h"
+#include "lab_trace.h"
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/ecc.h>
 #include <wolfssl/wolfcrypt/random.h>
@@ -228,15 +229,21 @@ int mtc_standalone_verify_credential(const MtcAuthority *authority,
     MtcCredentialPrepared prepared;uint8_t leaf[32];int r;
     if(out)memset(out,0,sizeof(*out));
     if(!out)return MTC_CRED_ERR_ARGUMENT;
+    lab_trace_mark(LAB_EV_MTC_PARSE_BEGIN);
     r=mtc_credential_prepare_unverified(authority,certificate,certificate_len,expected_dns,
         expected_dns_len,now,policy,workspace,&prepared);
+    lab_trace_mark(LAB_EV_MTC_PARSE_END);
     if(r)return r;
+    lab_trace_mark(LAB_EV_MERKLE_BEGIN);
     if(mtc_merkle_leaf_hash(workspace->entry,prepared.entry_len,leaf))return MTC_CRED_ERR_CRYPTO;
     if(mtc_merkle_evaluate(leaf,prepared.candidate.index,prepared.start,prepared.end,
         prepared.inclusion.data,prepared.inclusion.len,prepared.candidate.subtree_root))
         return MTC_CRED_ERR_INCLUSION;
+    lab_trace_mark(LAB_EV_MERKLE_END);
+    lab_trace_mark(LAB_EV_COSIGN_BEGIN);
     r=mtc_auth_verify_subtree(authority,prepared.proof_wire.data,prepared.proof_wire.len,
         prepared.candidate.subtree_root,now,&prepared.candidate.signer_mask);
+    lab_trace_mark(LAB_EV_COSIGN_END);
     if(r==MTC_AUTH_ERR_POLICY||r==MTC_AUTH_ERR_DATE)return MTC_CRED_ERR_AUTHORITY;
     if(r==MTC_AUTH_ERR_CRYPTO)return MTC_CRED_ERR_CRYPTO;
     if(r||prepared.candidate.signer_mask!=3)return MTC_CRED_ERR_SIGNATURE;

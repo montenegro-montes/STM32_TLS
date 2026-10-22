@@ -1,5 +1,6 @@
 /* Single-connection TLS 1.3 client for the UART laboratory. No UART printf. */
 #include "lab_tls_client.h"
+#include "lab_trace.h"
 #include "uart_tls_io.h"
 #include "uart_tls_time.h"
 #include "lab_ca_der.h" /* Generated on the Mac, contains ONLY the public CA. */
@@ -68,6 +69,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     lab_tls_time_result = uart_tls_time_sync(&lab_uart);
     if (lab_tls_time_result != 0) { result = -11004; goto cleanup; }
     PHASE_NEXT(3);
+    lab_trace_mark(LAB_EV_TIME_READY);
     lab_tls_stage = 2;
     ret = wolfSSL_Init();
     if (ret != WOLFSSL_SUCCESS) { lab_tls_error = ret; goto cleanup; }
@@ -83,8 +85,10 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { lab_tls_error = ret; goto cleanup; }
     PHASE_NEXT(4);
     lab_tls_stage = 4;
+    lab_trace_mark(LAB_EV_CA_LOAD_BEGIN);
     ret = wolfSSL_CTX_load_verify_buffer(ctx, lab_ca_der,
         (long)sizeof(lab_ca_der), WOLFSSL_FILETYPE_ASN1);
+    lab_trace_mark(LAB_EV_CA_LOAD_END);
     if (ret != WOLFSSL_SUCCESS) { lab_tls_error = ret; goto cleanup; }
     PHASE_NEXT(5);
     lab_tls_stage = 5;
@@ -103,6 +107,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { lab_tls_error = ret; goto cleanup; }
     PHASE_NEXT(6);
     lab_tls_stage = 6;
+    lab_trace_mark(LAB_EV_CONNECT_BEGIN);
     start = HAL_GetTick();
     for (;;) {
         if (expired(start)) { result = -11001; goto cleanup; }
@@ -110,6 +115,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
         if (ret == WOLFSSL_SUCCESS) break;
         if (!retryable(ssl, ret)) goto cleanup;
     }
+    lab_trace_mark(LAB_EV_CONNECT_END);
     PHASE_NEXT(7);
     lab_tls_stage = 7;
     /* Successful connect with VERIFY_PEER, hostname check and no override
@@ -123,6 +129,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     lab_tls_handshake_ok = 1;
     PHASE_NEXT(8);
     lab_tls_stage = 8;
+    lab_trace_mark(LAB_EV_CHECKS_END);
     offset = 0; start = HAL_GetTick();
     while (offset < sizeof(request) - 1u) {
         if (expired(start)) { result = -11001; goto cleanup; }
@@ -146,6 +153,7 @@ int lab_tls_run(UART_HandleTypeDef* uart)
     }
     PHASE_NEXT(10);
     lab_tls_stage = 10;
+    lab_trace_mark(LAB_EV_APPLICATION_END);
     start = HAL_GetTick();
     for (;;) {
         if (expired(start)) { result = -11001; goto cleanup; }

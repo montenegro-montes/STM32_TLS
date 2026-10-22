@@ -2,6 +2,7 @@
  * Derived from the existing lab client; original source remains unchanged.
  * Server: OpenSSL s_server -rev (PING -> GNIP). Not a timing benchmark. */
 #include "test_tls_hybrid.h"
+#include "lab_trace.h"
 #include "uart_tls_io.h"
 #include "uart_tls_time.h"
 #include "lab_ca_der.h" /* Generated on the Mac, contains ONLY the public CA. */
@@ -80,6 +81,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     tls_hybrid_time_result = uart_tls_time_sync(&lab_uart);
     if (tls_hybrid_time_result != 0) { result = -11004; goto cleanup; }
     PHASE_NEXT(3);
+    lab_trace_mark(LAB_EV_TIME_READY);
     tls_hybrid_stage = 2;
     ret = wolfSSL_Init();
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
@@ -95,8 +97,10 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     PHASE_NEXT(4);
     tls_hybrid_stage = 4;
+    lab_trace_mark(LAB_EV_CA_LOAD_BEGIN);
     ret = wolfSSL_CTX_load_verify_buffer(ctx, lab_ca_der,
         (long)sizeof(lab_ca_der), WOLFSSL_FILETYPE_ASN1);
+    lab_trace_mark(LAB_EV_CA_LOAD_END);
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     PHASE_NEXT(5);
     tls_hybrid_stage = 5;
@@ -115,6 +119,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     PHASE_NEXT(6);
     tls_hybrid_stage = 6;
+    lab_trace_mark(LAB_EV_CONNECT_BEGIN);
     start = HAL_GetTick();
     for (;;) {
         if (expired(start)) { result = -11001; goto cleanup; }
@@ -123,6 +128,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
         if (!retryable(ssl, ret)) goto cleanup;
     }
     tls_hybrid_handshake_ok = 1;
+    lab_trace_mark(LAB_EV_CONNECT_END);
     PHASE_NEXT(7);
     tls_hybrid_stage = 7;
     copy_name(tls_hybrid_group, sizeof(tls_hybrid_group), wolfSSL_get_curve_name(ssl));
@@ -144,6 +150,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     }
     PHASE_NEXT(8);
     tls_hybrid_stage = 8;
+    lab_trace_mark(LAB_EV_CHECKS_END);
     offset = 0; start = HAL_GetTick();
     while (offset < sizeof(request) - 1u) {
         if (expired(start)) { result = -11001; goto cleanup; }
@@ -166,6 +173,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
         result = -11002; goto cleanup;
     }
     tls_hybrid_application_ok = 1;
+    lab_trace_mark(LAB_EV_APPLICATION_END);
     PHASE_NEXT(10);
     tls_hybrid_stage = 10;
     start = HAL_GetTick();
