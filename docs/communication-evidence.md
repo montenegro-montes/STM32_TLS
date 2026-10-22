@@ -4,20 +4,39 @@
 
 The host menu and standalone launcher require a per-attempt tcpdump capture
 before starting the server or permitting TCP. The bridge records UART and TCP
-bytes automatically. Four local MTC runs on 2026-10-21 reported complete PCAPs,
-zero kernel drops and finalized bridge evidence. These observations are host
-records, not an independent packet/byte-association audit. The offline Python
-tests cover raw-byte preservation, malformed/fragmented frames, unavailable
-capture tools, disk-write errors and capture completeness/drop reporting.
+bytes automatically. A `tcpdump` exit code of zero and zero kernel drops do
+not prove that every TLS byte reached the PCAP. The launcher now compares the
+reassembled TCP payload against both bridge byte streams with `tshark` and
+marks a mismatch or unavailable audit as capture-incomplete. Keep the original
+PCAP and bridge evidence even when this audit fails.
 
 ## Files
 
-Within `artifacts/menu/<session>/` or `artifacts/mtc-network/<run>/`:
+New X.509 and MTC captures are written to `artifacts/pcap/`. New X.509 run
+summaries and per-attempt host records are under `artifacts/x509-network/<run-id>/`;
+the menu's shared bridge logs and raw UART/TCP evidence remain under
+`artifacts/menu/<session>/`, referenced by each host record. Server results
+remain under `artifacts/results/<attempt-id>/`. The menu indexes
+earlier captures from `artifacts/menu/<session>/` and
+`artifacts/mtc-network/<run>/` there with relative symbolic links. Original
+capture files remain in place, so saved paths and hashes keep referring to the
+same bytes. Each attempt record contains the exact capture path. The matching
+`*-tcpdump.log` for a new capture is also in `artifacts/pcap/`.
+
+Within `artifacts/pcap/` for new captures, and the legacy run directories for
+older captures:
 
 - `<attempt>.pcap`: host loopback traffic involving 127.0.0.1 TCP port 4443,
   full snaplen, both directions. It includes retransmissions and TCP headers;
   it is not the physical UART or a direct MCU Ethernet link. Other local traffic
   on the same port can also appear: correlate the TCP tuple from `tcp_connected`.
+- `<attempt>.keylog`: relative symbolic link beside the matching PCAP, indexed
+  by the exact attempt ID. It resolves to
+  `artifacts/results/<server-run-id>/attempt-0001/tls-secrets.keylog`
+  (the server run ID ends in `-aNNNN`): private
+  NSS-format TLS 1.3 traffic secrets from the server for new attempts. The
+  key log is not copied into the PCAP or printed. It is created with mode 0600
+  under a private result directory and remains excluded from Git.
 - `<attempt>-tcpdump.log`: capture startup/errors and final kernel-drop counters.
 - `<attempt>-host.json`: command, outcome, capture status/hash/size/drop count,
   bridge path, host elapsed ns and existing client-verdict fields.
@@ -42,9 +61,74 @@ Pre-permission bytes can have a null attempt ID. Do not discard them or assign
 one speculatively. Raw captures preserve control frames (HELLO/TIME/ACK), not
 only TLS DATA. CRC validation does not authenticate a frame.
 
-The private capture directory and attempt session use mode 0700. TLS 1.3 payloads
-remain encrypted. No private keys or TLS session secrets are exported. Existing
-server stdout and configuration logs are retained independently.
+The private capture directory and attempt session use mode 0700. The PCAP
+remains encrypted until a key log is explicitly loaded into Wireshark. Treat
+that key log like a private key: anyone holding it together with the matching
+PCAP can read the captured application traffic. Do not commit or publish it.
+Existing server stdout and configuration logs are retained independently.
+
+In Wireshark, open the PCAP and set **Preferences → Protocols → TLS →
+(Pre)-Master-Secret log filename** to the matching attempt's
+`tls-secrets.keylog`. The key log must come from the same connection. A server
+certificate's private key cannot recover ephemeral TLS 1.3 traffic secrets.
+Older runs without an exported key log cannot be decrypted retrospectively.
+The key log also cannot restore packets missing from a PCAP.
+Analyze an attempt with:
+
+```bash
+./bin/stm32-pcap-analyze "artifacts/pcap/<attempt>.pcap" "artifacts/pcap/<attempt>.keylog"
+```
+
+The tool associates the key by ClientHello
+random, ignores unrelated probe TCP streams, checks the decrypted TLS exchange
+and the pinned server certificate, and correlates the matching host record and
+STM32 UART verdict when present. Use `--case`, `--group`, `--scenario`,
+`--fixtures`, and `--record` for captures outside the standard run layout.
+`--json <path>` saves the secrets-free report. A `PASS` means these checks
+matched the recorded laboratory attempt; it does not independently establish
+firmware contents or MTC Merkle/cosignature validity. Without a host record,
+the outcome is `PARTIAL` even when the wire checks pass. A TLS 1.3
+`close_notify` alert (description 0) denotes orderly shutdown; an alert with
+a different description is a protocol error and is reported separately.
+The report also gives captured packet counts by direction, IP and captured
+frame bytes, unique TCP payload bytes after sequence-based retransmission
+deduplication, and the DER length of the decrypted certificate chain. The
+handshake intervals use host PCAP packet timestamps from ClientHello through
+client Finished, with server-flight stages shown individually when observable.
+Stages carried in the same packet have a zero packet-time interval, not a
+zero cryptographic cost. Missing stages remain unavailable. These intervals
+include UART bridge and transport waits and cannot be used as STM32 CPU time
+or energy measurements. The JSON report retains integer nanoseconds and
+the frame number of each observed milestone.
+It separates TCP SYN/SYN-ACK/ACK setup from TLS ClientHello-to-client-Finished
+timing and reports decoded TLS handshake-message body sizes. Certificate details
+include subject, issuer field, serial, validity, SAN DNS names, signature and
+public-key algorithms when the entry is X.509 DER. For X.509, a separate
+OpenSSL check tests the leaf's chain/signature against the pinned laboratory CA
+without time or hostname validation; the STM32 verdict remains the source for
+the actual client policy decision. For MTC, the report shows the configured
+credential ID and authority pin beside the STM32-reported credential serial and
+signer mask. An X.509 issuer field alone never establishes MTC signer identity.
+When the matching host record contains target trace points, inclusive STM32
+phase intervals are shown separately for CA/authority loading, certificate
+processing, MTC parsing, Merkle/cosignature or landmark proof, and application.
+They include transport waits where applicable; nested phases must not be summed.
+Native TLS CertificateVerify and Finished checks are confirmed by the existing
+client verdict but are not separate target-duration markers. Their individual
+CPU or energy costs cannot be inferred from a coalesced server packet, a TLS
+message length, or the inclusive certificate-processing interval.
+See [Wireshark's TLS key-log instructions](https://wiki.wireshark.org/TLS/)
+and [OpenSSL 3.4 `s_server` key-log option](https://docs.openssl.org/3.4/man1/openssl-s_server/).
+
+For example, the 2026-10-21 landmark hybrid PCAP with run suffix `b85506`
+has 1386 captured client TLS bytes and 1926 captured server TLS bytes. The
+bridge saved 1495 and 1977 bytes respectively: the PCAP lacks the last 109
+client bytes and 51 server bytes. Three of the four inspected MTC PCAPs from
+that day had this same missing tail; the landmark P-256 PCAP matched both
+bridge streams. Those files remain historical evidence, not complete packet
+captures. The new runner waits briefly for libpcap to drain before stopping
+`tcpdump`, then performs the byte audit; the operator must validate this on a
+fresh run.
 
 ## Capture prerequisites and failures
 
@@ -55,12 +139,12 @@ separately. Do not run the entire lab as root as a workaround.
 
 A capture error aborts the attempt before permission where possible; a capture
 that exits during an attempt invalidates the host run. Forced termination,
-missing final drop summary or nonzero kernel drops leave `complete=false`.
-A zero drop count is one observation, not proof of end-to-end losslessness.
-Existing captures and failed runs are preserved. Do not rerun just to replace
-missing analysis. The four operator MTC runs exercised orderly capture startup
-and shutdown; byte-level association and failure-path behavior are separate
-analysis tasks.
+missing final drop summary, nonzero kernel drops, an unavailable `tshark`
+audit or a TCP payload mismatch leave `complete=false` in new attempt records.
+A zero drop count alone is not proof of end-to-end losslessness.
+Existing captures and failed runs are preserved. The four earlier operator MTC
+runs exercised orderly capture startup and shutdown; their old `complete=true`
+fields did not include a byte-level audit.
 
 ## Timing boundaries
 

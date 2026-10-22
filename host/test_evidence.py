@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evidence import Evidence, PacketCapture, EvidenceWriteError
 from uart_frames import Decoder, encode, DATA
+from pcap_audit import audit_pcap
 
 class EvidenceTest(unittest.TestCase):
     def test_raw_roundtrip_fragmented_and_malformed(self):
@@ -44,6 +45,14 @@ class EvidenceTest(unittest.TestCase):
                 with self.assertRaises(OSError): capture.start()
             self.assertFalse(capture.stop()['complete'])
 
+    def test_missing_tshark_no_network_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            capture=PacketCapture(tmp,'a')
+            with patch('evidence.shutil.which', side_effect=lambda name: (
+                    '/usr/sbin/tcpdump' if name == 'tcpdump' else None)):
+                with self.assertRaisesRegex(OSError, 'tshark is unavailable'):
+                    capture.start()
+
     def test_attempt_capture_denied_does_not_start_server(self):
         from types import SimpleNamespace
         from scenario_menu import execute_attempt
@@ -55,7 +64,8 @@ class EvidenceTest(unittest.TestCase):
             def snapshot(self): return {'boot_id': None}
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            with patch('scenario_menu.PacketCapture.start',side_effect=OSError('BPF denied')), \
+            with patch('scenario_menu.index_legacy_pcaps',return_value=(root,0)), \
+                 patch('scenario_menu.PacketCapture.start',side_effect=OSError('BPF denied')), \
                  patch('scenario_menu.subprocess.Popen') as spawn:
                 result, cancelled = execute_attempt(['never-execute'], 'owned', 'a', 1,
                     SimpleNamespace(attempt_timeout=1,verbose=False), root, Bridge(),root/'results')
@@ -82,5 +92,30 @@ class EvidenceTest(unittest.TestCase):
                 self.assertEqual(len(result['sha256']),64)
             capture.log_path.write_text('no final summary\n')
             self.assertFalse(capture.stop()['complete'])
+
+    def test_pcap_byte_audit_detects_missing_tls_tail(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'events.jsonl').write_text(json.dumps({
+                'event': 'tcp_connected', 'attempt_id': 'run-a',
+                'local': ['127.0.0.1', 60000], 'remote': ['127.0.0.1', 4443]})+'\n')
+            (root/'tcp_tx.bin').write_bytes(b'ABCD')
+            (root/'tcp_rx.bin').write_bytes(b'xyz')
+            extraction = ('1|60000|4443|1|41:42\n'
+                          '1|4443|60000|1|78:79:7a\n')
+            with patch('pcap_audit.shutil.which', return_value='/usr/bin/tshark'), \
+                 patch('pcap_audit.subprocess.run', return_value=SimpleNamespace(
+                     returncode=0, stdout=extraction)):
+                result = audit_pcap(root/'capture.pcap', root, 'run-a')
+            self.assertEqual(result['status'], 'mismatch')
+            self.assertEqual(result['directions']['client_to_server']['missing_pcap_bytes'], 2)
+            complete_extraction = ('1|60000|4443|1|41:42:43:44\n'
+                                   '1|4443|60000|1|78:79:7a\n')
+            with patch('pcap_audit.shutil.which', return_value='/usr/bin/tshark'), \
+                 patch('pcap_audit.subprocess.run', return_value=SimpleNamespace(
+                     returncode=0, stdout=complete_extraction)):
+                self.assertEqual(audit_pcap(root/'capture.pcap', root, 'run-a')['status'],
+                                 'matched')
 
 if __name__=='__main__': unittest.main()

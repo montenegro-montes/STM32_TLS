@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive functional scenarios; never build, flash, or infer a board PASS."""
+"""Interactive scenarios; preserve the board's self-report separately from server status."""
 import argparse
 from datetime import datetime, timezone
 import fcntl
@@ -11,7 +11,6 @@ from pathlib import Path
 import re
 import queue
 import select
-import shutil
 import signal
 import subprocess
 import sys
@@ -24,6 +23,12 @@ from session_control import SessionControl
 from landmark_phase_help import phase_instructions, mtc_landmark_credential_instructions, mtc_landmark_tls_instructions
 from evidence import PacketCapture, stamp
 from mtc_key_lookup import find_matching_source_key
+from uart_frames import trace_complete
+from pcap_audit import audit_pcap
+from x509_fixture_manager import ensure_suite
+from pcap_layout import index_legacy_pcaps, link_attempt_keylog
+from artifact_reset import artifact_entries, clear_artifacts
+from docker_preflight import require_local_image
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = [
@@ -33,10 +38,10 @@ SCENARIOS = [
     ('Classical X.509: expired', 'x509', 'P-256', 'expired', 'TLS_VERIFY_EXPIRED', 3),
     ('Classical X.509: not yet valid', 'x509', 'P-256', 'future', 'TLS_VERIFY_FUTURE', 4),
     ('Hybrid X.509: valid', 'x509', 'SecP256r1MLKEM768', 'valid', None, None),
-    ('MTC standalone / P-256 [mode 9]', 'mtc-standalone', 'P-256', 'valid', None, None),
-    ('MTC standalone / hybrid [mode 9]', 'mtc-standalone', 'SecP256r1MLKEM768', 'valid', None, None),
-    ('MTC landmark / P-256 [mode 13]', 'mtc-landmark', 'P-256', 'valid', None, None),
-    ('MTC landmark / hybrid [mode 13]', 'mtc-landmark', 'SecP256r1MLKEM768', 'valid', None, None),
+    ('MTC standalone / P-256', 'mtc-standalone', 'P-256', 'valid', None, None),
+    ('MTC standalone / hybrid', 'mtc-standalone', 'SecP256r1MLKEM768', 'valid', None, None),
+    ('MTC landmark / P-256', 'mtc-landmark', 'P-256', 'valid', None, None),
+    ('MTC landmark / hybrid', 'mtc-landmark', 'SecP256r1MLKEM768', 'valid', None, None),
 ]
 
 
@@ -51,7 +56,7 @@ def field(label, value):
 
 
 def expected_client_state(scenario):
-    section('CLIENT CHECKS - read after the final breakpoint')
+    section('CLIENT CHECKS - UART report or debugger fallback')
     print('  Expected results only. Do not assign these values in the code.\n')
     if scenario[2] == 'P-256':
         error = {'valid': 0, 'wrong-ca': -188, 'wrong-name': -322,
@@ -70,7 +75,7 @@ def expected_client_state(scenario):
                              ('tls_hybrid_passed', 1), ('tls_hybrid_result', 0)):
             print(f'  {label:<30} = {value}')
     timing = 'tls_verify_timing' if scenario[2] == 'P-256' else 'tls_hybrid_timing'
-    print('\n  TARGET WALL TIMING - read observed values after the final breakpoint:')
+    print('\n  TARGET WALL TIMING - debugger fallback for the phase counters:')
     print('  ' + timing + '.done must be 1 before reading timings.')
     print('  ' + timing + '.elapsed_ms[0..11], .observed_mask, .total_elapsed_ms')
     print('  Phase 6 = handshake including UART waits; 8/9 = application; 10 = shutdown.')
@@ -304,7 +309,8 @@ def instructions(scenario):
     print('  4. Then press Enter in the menu to permit its TCP connection.')
     print('\n  Keep certificate, hostname and date verification enabled.')
     print('  The menu does not edit, build, flash or reset the client.')
-    print('  Keep only the final test breakpoint; do not halt inside the handshake.')
+    print('  For measurement, disable all breakpoints and let the board run through.')
+    print('  For a functional debugger check, keep only the final test breakpoint.')
     print('  A previous boot cannot be reused. Resume alone at the old final breakpoint')
     print('  does not start a new test. TCP requires a new boot observed after SERVER READY.')
     return True
@@ -354,11 +360,44 @@ def choose_elf():
         print('  Select explicitly; the menu cannot identify the flashed ELF from its filename.')
 
 
-def execute_attempt(command, name, attempt_id, index, args, session, bridge, results):
+def associate_client_report(record, scenario):
+    reports = [event['report'] for event in record['bridge_events']
+               if event.get('event') == 'client_report' and
+               event['report'].get('boot_id') == record['confirmed_boot_id']]
+    if not reports:
+        return
+    if len(reports) != 1:
+        record['client_report_error'] = f'Duplicate UART reports for confirmed boot: {len(reports)}'
+        return
+    if scenario is None:
+        record['client_report_error'] = 'Missing scenario context for UART report association'
+        return
+    expected_mode = {'x509': 2, 'mtc-standalone': 9,
+                     'mtc-landmark': 13}.get(scenario[1])
+    if scenario[1] == 'x509' and scenario[2] == 'SecP256r1MLKEM768':
+        expected_mode = 3
+    expected_group = 2 if scenario[2] == 'SecP256r1MLKEM768' else 1
+    expected_case = scenario[5] if scenario[5] is not None else 255
+    report = reports[0]
+    mismatches = [f'{field}: expected {expected}, got {report.get(field)}'
+                  for field, expected in (('mode', expected_mode),
+                                          ('group', expected_group),
+                                          ('scenario', expected_case))
+                  if report.get(field) != expected]
+    if mismatches:
+        record['client_report_error'] = 'UART report mismatch: ' + '; '.join(mismatches)
+        return
+    record['client_verdict'] = report
+    record['target_trace'] = report['points']
+    record['target_trace_complete'] = trace_complete(report)
+
+
+def execute_attempt(command, name, attempt_id, index, args, session, bridge, results, scenario=None):
     log_path = session / (attempt_id + '-console.log')
     record_path = session / (attempt_id + '-host.json')
     session.chmod(0o700)
-    capture = PacketCapture(session, attempt_id)
+    capture_dir, _ = index_legacy_pcaps(ROOT / 'artifacts')
+    capture = PacketCapture(capture_dir, attempt_id)
     record = {'attempt_id': attempt_id, 'attempt_index': index,
               'started_utc': datetime.now(timezone.utc).isoformat(),
               'started_monotonic': time.monotonic(), 'command': command,
@@ -390,10 +429,12 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
     field('Attempt ID', attempt_id)
     field('Total limit', f'{args.attempt_timeout:g} seconds, including your confirmation')
     field('Full server log', log_path)
+    field('PCAP', capture.path)
     ready_at = None
     old_boot = None
     granted = False
     eof = False
+    report_deadline = None
     try:
         capture.start()
         process = subprocess.Popen(command, cwd=ROOT, start_new_session=True,
@@ -422,11 +463,18 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                     ready_at = observed
                     old_boot = bridge.snapshot()['boot_id']
                     record['server_ready_monotonic'] = ready_at
-                    print('\n  1. RESET the board once and let it RUN (final breakpoint only).')
+                    print('\n  1. RESET the board once and let it RUN without breakpoints for timing.')
                     print('  2. Press Enter here after the new boot starts.')
                     print('  Resume alone at the previous final breakpoint is insufficient.')
                     print('  [Enter] Confirm reset / [b] Cancel remaining attempts: ', end='', flush=True)
             if process.poll() is not None and eof:
+                if granted and report_deadline is None:
+                    report_deadline = min(deadline, time.monotonic() + 3.0)
+                if (granted and time.monotonic() < report_deadline and
+                    not any(e.get('event') == 'client_report'
+                            for e in bridge.attempt_events(attempt_id))):
+                    time.sleep(0.05)
+                    continue
                 record['outcome'] = 'server_completed' if granted else 'server_exited_before_permission'
                 break
             if time.monotonic() >= deadline:
@@ -478,7 +526,7 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                     record['permission_issued_monotonic'] = time.monotonic()
                     granted = True
                     print('\n  TCP PERMITTED for boot ' + state['boot_id'] + '.')
-                    print('  Do not reset again. Wait for the final breakpoint.\n', flush=True)
+                    print('  Do not reset again. The client will report after cleanup.\n', flush=True)
             else:
                 time.sleep(0.05)
     except (KeyboardInterrupt, EOFError):
@@ -513,7 +561,16 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
         evidence_manifest = (Path(record['bridge_evidence']) / 'manifest.json'
                              if record['bridge_evidence'] else None)
         record['bridge_evidence_finalized'] = bool(evidence_manifest and evidence_manifest.is_file())
+        if capture.status['ready'] and capture.process is not None and capture.process.poll() is None:
+            # Allow the BPF/libpcap read timeout to deliver the final small TLS records.
+            time.sleep(1.5)
         record['pcap'] = capture.stop()
+        if record['bridge_evidence_finalized'] and record['pcap']['complete']:
+            record['pcap']['byte_audit'] = audit_pcap(
+                record['pcap']['path'], record['bridge_evidence'], attempt_id)
+        if (record['pcap']['complete'] and
+            record['pcap'].get('byte_audit', {}).get('status') != 'matched'):
+            record['pcap']['complete'] = False
         if not record['bridge_evidence_finalized'] and record['outcome'] == 'server_completed':
             record['outcome'] = 'capture_incomplete'
         if not record['pcap']['complete'] and record['outcome'] == 'server_completed':
@@ -524,6 +581,7 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
         record['host_timing_scope'] = 'Includes setup, operator wait, transport and cleanup; not STM32 compute'
         record['finished_utc'] = datetime.now(timezone.utc).isoformat()
         record['bridge_events'] = bridge.attempt_events(attempt_id)
+        associate_client_report(record, scenario)
         if record['outcome'] == 'server_completed':
             errors = [e for e in record['bridge_events'] if e.get('event') == 'attempt_error']
             if errors:
@@ -537,12 +595,36 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
             cancelled = True
             record['remaining_attempts_cancelled'] = True
         record['server_results'] = str(results / attempt_id)
+        keylog = results / attempt_id / 'attempt-0001' / 'tls-secrets.keylog'
+        record['tls_keylog'] = ({'path': str(keylog), 'bytes': keylog.stat().st_size}
+                                if keylog.is_file() else None)
+        if record['tls_keylog'] and record['tls_keylog']['bytes']:
+            try:
+                linked = link_attempt_keylog(ROOT / 'artifacts', attempt_id, keylog)
+                record['tls_keylog']['pcap_neighbor'] = str(linked)
+            except (OSError, ValueError) as exc:
+                record['tls_keylog']['index_error'] = str(exc)
         atomic_text(record_path, json.dumps(record, indent=2) + '\n')
     if cancelled:
         print('  Remaining repetitions stopped. Start a new run explicitly to retry.')
     field('Host outcome', record['outcome'])
     field('Server exit code', record['server_exit_code'])
-    field('Client verdict', 'NOT EVALUATED - inspect firmware')
+    field('PCAP', record['pcap']['path'])
+    audit = record['pcap'].get('byte_audit')
+    if audit:
+        field('PCAP byte audit', audit['status'])
+        if audit['status'] == 'mismatch':
+            for direction, values in audit['directions'].items():
+                field(direction + ' missing', values['missing_pcap_bytes'])
+    if record['tls_keylog'] and record['tls_keylog']['bytes']:
+        field('TLS key log', record['tls_keylog'].get('pcap_neighbor',
+                                                  record['tls_keylog']['path']))
+    verdict = record['client_verdict']
+    field('Client verdict', ('SELF-REPORTED PASS' if verdict['passed'] else 'SELF-REPORTED FAIL')
+          if verdict else 'NOT EVALUATED - no matching client report')
+    if verdict:
+        field('Client result code', verdict['result'])
+        field('Trace events', len(verdict['points']))
     return record, cancelled
 
 
@@ -570,21 +652,14 @@ def run_scenario(scenario, args, session, bridge, list_ports):
     field('ELF', values['FIRMWARE_ELF'])
     print('  SHA-256:\n    ' + values['FIRMWARE_ID'].removeprefix('sha256:'))
     print('  The menu identifies this file; it does not read back the board.')
-    fixtures = args.fixtures or Path(values['STM32_FIXTURES'])
+    fixtures, created = ensure_suite(ROOT, args.fixtures)
+    field('X.509 fixtures', fixtures)
+    if created:
+        print('  Created a new private suite; earlier fixtures were preserved.')
     if not check_fixtures(fixtures, scenario[3]):
         return
-    image = args.image or values.get('IMAGE_ID')
-    if not image or shutil.which('docker') is None:
-        print('An existing Docker image and Docker CLI are required. No build/startup attempted.')
-        return
-    inspected = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', image],
-                               capture_output=True, text=True, timeout=30)
-    if inspected.returncode:
-        print(inspected.stderr.strip())
-        return
-    image_id = inspected.stdout.strip()
-    if not re.fullmatch(r'sha256:[0-9a-f]{64}', image_id):
-        raise ValueError('Docker returned an invalid image identity')
+    image = args.image or 'mt-tls-lab:local'
+    image_id = require_local_image(image)
     text = ask('\n  Repetitions [Enter = 1]: ')
     if text and (not text.isdigit() or int(text) < 1):
         print('Repetitions must be a positive integer.')
@@ -594,8 +669,8 @@ def run_scenario(scenario, args, session, bridge, list_ports):
         return
     run_id = f'{scenario[1]}-{scenario[2]}-{scenario[3]}-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6]
     results = Path(values['STM32_RESULTS'])
-    group_path = results / run_id
-    group_path.mkdir(exist_ok=False)
+    group_path = ROOT / 'artifacts' / 'x509-network' / run_id
+    group_path.mkdir(mode=0o700, parents=True, exist_ok=False)
     summary = {'run_id': run_id, 'scenario': scenario[0], 'image_id': image_id,
                'firmware_elf': values['FIRMWARE_ELF'], 'firmware_id': values['FIRMWARE_ID'],
                'flash_confirmed_by_operator_only': True, 'requested_repetitions': repetitions,
@@ -605,7 +680,8 @@ def run_scenario(scenario, args, session, bridge, list_ports):
                    for name in ('bin/stm32-lab', 'host/scenario_menu.py',
                                 'host/uart_tcp_bridge.py', 'host/uart_frames.py',
                                 'host/session_control.py', 'host/prepare_run.py', 'host/evidence.py',
-                                'host/mtc_key_lookup.py')}}
+                                'host/mtc_key_lookup.py', 'host/pcap_layout.py',
+                                'host/x509_fixture_manager.py')}}
     section('4/4  SERVER EXECUTION')
     print('  Each repetition uses a separate single-connection server.')
     print('  At SERVER READY, RESET once, let the new boot run, then confirm Enter.')
@@ -626,14 +702,21 @@ def run_scenario(scenario, args, session, bridge, list_ports):
                        '--attempt-timeout', str(args.attempt_timeout)]
             try:
                 record, cancelled = execute_attempt(command, name, attempt_id, index,
-                                                    args, session, bridge, results)
+                                                    args, group_path, bridge, results, scenario)
             except (KeyboardInterrupt, EOFError):
-                recorded = session / (attempt_id + '-host.json')
+                recorded = group_path / (attempt_id + '-host.json')
                 if recorded.is_file():
                     summary['attempts'].append(json.loads(recorded.read_text()))
                 summary['interrupted'] = True
                 raise
             summary['attempts'].append(record)
+            if any(item.get('client_verdict') is not None and
+                   not item['client_verdict']['passed'] for item in summary['attempts']):
+                summary['client_verdict'] = 'self_reported_fail'
+            elif (len(summary['attempts']) == repetitions and
+                  all(item.get('client_verdict') is not None and
+                      item['client_verdict']['passed'] for item in summary['attempts'])):
+                summary['client_verdict'] = 'self_reported_pass'
             atomic_text(group_path / 'menu-summary.json', json.dumps(summary, indent=2) + '\n')
             if cancelled:
                 break
@@ -768,42 +851,112 @@ def mtc_landmark_instructions():
     field('Detailed procedure', ROOT / 'docs/mtc-landmark-step.md')
 
 
-def mtc_network_instructions():
-    section('MTC STANDALONE - real TLS network test, firmware mode 9')
+def mtc_network_instructions(profile='standalone', group='P-256'):
+    landmark = profile == 'landmark'
+    mode = 13 if landmark else 9
+    section('MTC ' + profile.upper() + ' - TLS network test')
     field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
-    print('  Set LAB_RUN_TLS13 9; use MTC_NETWORK_P256 for the first run.')
-    print('  Build Release and flash manually. Break after mtc_network_fixture_run().')
-    print('  The host uses live UTC and requires the matching local server key.')
-    print('  Numbered scenarios 7/8 launch the dedicated runner and its owned bridge.')
-    print('  Or close this menu and run:')
-    print('    ./bin/stm32-mtc --run --mode8-verified')
-    print('  Default ELF: this repository Release/wolfSSL_TLS13.elf.')
-    print('  At SERVER READY reset once, let the board RUN, then press Enter.')
-    print('  Client PASS requires mtc_net_done=1, mtc_net_passed=1, mtc_net_result=0,')
-    print('  credential, CertificateVerify, Finished, exact group and encrypted data checks.')
-    field('Detailed procedure', ROOT / 'docs/mtc-network-step.md')
-
-
-def launch_mtc_network(scenario, args, bridge, lock):
-    landmark = scenario[1] == 'mtc-landmark'
+    print('  Set LAB_RUN_TLS13 ' + str(mode) + '; build Release and flash manually.')
     if landmark:
-        section('MTC LANDMARK - real TLS network test, firmware mode 13')
-        field('Project to build', ROOT / 'firmware/wolfSSL_TLS13')
-        print('  First validate mode 12: mtc_tl_passed=1, mtc_tl_result=0.')
-        print('  Build Release and flash mode 13; use live host UTC and matching key.')
+        print('  First validate the offline mode 12 adapter.')
         print('  Exact request caID.2.1.1 and selection caID.1.1.1 are required.')
-        field('Detailed procedure', ROOT / 'docs/mtc-landmark-tls-step.md')
     else:
-        mtc_network_instructions()
-    group = scenario[2]
+        print('  First validate the offline mode 8 adapter.')
+    function = 'mtc_network_landmark_fixture_run' if landmark else 'mtc_network_fixture_run'
     required = 'MTC_NETWORK_P256' if group == 'P-256' else 'MTC_NETWORK_HYBRID'
     print('  Selected group: ' + group)
-    function = 'mtc_network_landmark_fixture_run' if landmark else 'mtc_network_fixture_run'
     print('  Required call: ' + function + '(&hlpuart1, ' + required + ');')
+    print('  The host uses live UTC and requires the matching local server key.')
+    print('  At SERVER READY reset once, let the board run, then press Enter.')
+    print('  Leave breakpoints disabled for timing; the UART verdict and trace are recorded.')
+    print('  Use debugger counters only if UART evidence is missing or incomplete.')
+    field('Detailed procedure', ROOT / ('docs/mtc-landmark-tls-step.md' if landmark
+                                        else 'docs/mtc-network-step.md'))
+
+
+def run_mtc_launcher(command, bridge, lock, list_ports):
+    bridge.stop()
+    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    try:
+        try:
+            result = subprocess.run(command, cwd=ROOT)
+        except OSError as exc:
+            print('  Could not start the MTC launcher: ' + str(exc))
+            result = None
+    finally:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('Another scenario menu acquired the lock; restart stm32-lab') from None
+    if result is not None and result.returncode:
+        print('  MTC launcher exited with status ' + str(result.returncode) + '.')
+        print('  Review the saved run record before retrying.')
+    available = {port.device for port in list_ports.comports()}
+    if bridge.port not in available or not bridge.start(bridge.port):
+        print('  Bridge unavailable; select r to reconnect before another scenario.')
+    return result.returncode if result is not None else 1
+
+
+def mtc_launcher_command(scenario, args, key, elf):
+    landmark = scenario[1] == 'mtc-landmark'
+    command = [sys.executable, str(ROOT / 'host/mtc_network_run.py'),
+               '--group', scenario[2], '--elf', str(elf.resolve()),
+               '--server-key', str(key.resolve()),
+               '--board-wait', str(args.board_wait), '--baud', str(args.baud),
+               '--attempt-timeout', str(args.attempt_timeout), '--run',
+               '--profile', 'landmark' if landmark else 'standalone',
+               '--mode12-verified' if landmark else '--mode8-verified']
+    for option, value in (('--image', args.image or 'mt-tls-lab:local'),
+                          ('--results', args.results), ('--port', args.port)):
+        if value is not None:
+            command += [option, str(value)]
+    if args.verbose:
+        command.append('--verbose')
+    return command
+
+
+def confirm_artifact_reset(artifacts):
+    entries = artifact_entries(artifacts)
+    section('DELETE GENERATED ARTIFACTS')
+    field('Directory', artifacts)
+    for name in entries:
+        print('  ' + name)
+    print('  Every listed entry is removed recursively: captures, run records,')
+    print('  generated fixtures and image metadata, including historical runs.')
+    print('  Source files, firmware builds and installed Docker images are untouched.')
+    print('  The empty scenario-menu.lock is retained for safe locking.')
+    answer = ask('  Type DELETE ARTIFACTS to stop the menu and delete them: ')
+    return entries if answer == 'DELETE ARTIFACTS' else None
+
+
+def reset_artifacts_without_board(artifacts):
+    artifacts.mkdir(exist_ok=True)
+    with (artifacts / 'scenario-menu.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('Another scenario menu or MTC launcher is running; cleanup cancelled.')
+            return 1
+        entries = confirm_artifact_reset(artifacts)
+        if entries is None:
+            print('Cleanup cancelled.')
+            return 0
+        try:
+            clear_artifacts(artifacts, entries)
+        except (OSError, ValueError) as exc:
+            print('Artifact cleanup incomplete: ' + str(exc))
+            return 1
+    print('Generated artifacts removed. Restart ./bin/stm32-lab for a new run.')
+    return 0
+
+
+def launch_mtc_network(scenario, args, bridge, lock, list_ports):
+    landmark = scenario[1] == 'mtc-landmark'
+    group = scenario[2]
+    mtc_network_instructions('landmark' if landmark else 'standalone', group)
     gate = 'mode-12 PASS, build/flash mode 13' if landmark else 'mode-8 PASS, build/flash mode 9'
     if ask('  After ' + gate + '. [Enter] Continue / [b] Back: ').lower() == 'b':
         return
-    profile = 'landmark' if landmark else 'standalone'
     public = ROOT / ('host/mtc_network_landmark' if landmark else 'host/mtc_network')
     manifest = json.loads((public / 'manifest.json').read_text())
     key = find_matching_source_key(manifest)
@@ -821,26 +974,8 @@ def launch_mtc_network(scenario, args, bridge, lock):
     if not key.is_file() or not elf.is_file():
         print('  Key and ELF must exist. No new server was started.')
         return
-    command = [sys.executable, str(ROOT / 'host/mtc_network_run.py'),
-               '--group', group, '--elf', str(elf.resolve()),
-               '--server-key', str(key.resolve()),
-               '--board-wait', str(args.board_wait), '--baud', str(args.baud),
-               '--attempt-timeout', str(args.attempt_timeout), '--run',
-               '--profile', profile,
-               '--mode12-verified' if landmark else '--mode8-verified']
-    for option, value in (('--image', args.image), ('--results', args.results), ('--port', args.port)):
-        if value is not None:
-            command += [option, str(value)]
-    if args.verbose:
-        command.append('--verbose')
-    bridge.stop()
-    lock.close()
-    # Replace the menu only after releasing its bridge and shared checkout lock.
-    try:
-        os.execv(sys.executable, command)
-    except OSError as exc:
-        print('  Could not start the MTC launcher: ' + str(exc))
-        raise SystemExit(1) from None
+    command = mtc_launcher_command(scenario, args, key, elf)
+    return run_mtc_launcher(command, bridge, lock, list_ports)
 
 
 def mtc_tls_instructions():
@@ -893,9 +1028,11 @@ def main():
     parser.add_argument('--baud', type=int, default=115200)
     parser.add_argument('--board-wait', type=float, default=60)
     parser.add_argument('--attempt-timeout', type=float, default=300)
-    parser.add_argument('--image', help='existing Docker image/tag; otherwise use the saved image ID')
-    parser.add_argument('--fixtures', type=Path)
+    parser.add_argument('--image', help='existing Docker image/tag; defaults to mt-tls-lab:local')
+    parser.add_argument('--fixtures', type=Path, help='fixed X.509 fixture root; otherwise auto-select or create')
     parser.add_argument('--results', type=Path)
+    parser.add_argument('--reset-artifacts', action='store_true',
+                        help='delete generated artifacts after a typed confirmation; no board or Docker needed')
     args = parser.parse_args()
     if args.phases_help:
         phase_instructions()
@@ -927,6 +1064,8 @@ def main():
     if args.mtc_merkle_help:
         mtc_merkle_instructions()
         return 0
+    if args.reset_artifacts:
+        return reset_artifacts_without_board(ROOT / 'artifacts')
     if (not math.isfinite(args.board_wait) or not math.isfinite(args.attempt_timeout) or
             args.board_wait <= 0 or args.attempt_timeout <= 0 or args.baud <= 0):
         parser.error('waits must be finite and positive; baud must be positive')
@@ -934,6 +1073,13 @@ def main():
         args.fixtures = args.fixtures.expanduser().resolve()
     if args.results:
         args.results = args.results.expanduser().resolve()
+    image = args.image or 'mt-tls-lab:local'
+    try:
+        image_id = require_local_image(image)
+    except ValueError as exc:
+        print('Docker preflight failed: ' + str(exc), file=sys.stderr)
+        print('No serial port, bridge, or campaign was started.', file=sys.stderr)
+        return 1
     try:
         from serial.tools import list_ports
     except ImportError:
@@ -948,12 +1094,27 @@ def main():
     session = artifacts / 'menu' / (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6])
     session.mkdir(parents=True)
     bridge = Bridge(session, args)
+    reset_entries = None
+    reset_failed = False
 
     def interrupt(signum, frame):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, interrupt)
     try:
+        try:
+            fixtures, created = ensure_suite(ROOT, args.fixtures)
+        except (OSError, ValueError, RuntimeError, ImportError) as exc:
+            section('X.509 FIXTURE SETUP UNAVAILABLE')
+            print('  ' + str(exc))
+            print('  X.509 scenarios will require a current suite; MTC tools remain available.')
+        else:
+            section('X.509 FIXTURES')
+            field('Selected suite', fixtures)
+            if created:
+                print('  Generated a new private suite. Earlier fixtures were preserved.')
+        field('Docker image', image)
+        field('Docker image ID', image_id)
         print('Close any separately launched UART bridge or serial monitor first.')
         port = wait_for_board(args, list_ports)
         if port is None or not bridge.start(port):
@@ -970,7 +1131,7 @@ def main():
                 print(f'    {number:2}  {scenario[0]}')
             print('\n  MTC LANDMARK')
             for number, scenario in enumerate(SCENARIOS[8:], 9):
-                print(f'    {number:2}  {scenario[0].split(" [", 1)[0]}')
+                print(f'    {number:2}  {scenario[0]}')
             print('\n  TOOLS')
             print('     h  Show functional validation record and phase instructions')
             print('     u  Landmark TLS adapter/network - modes 12/13 instructions')
@@ -984,6 +1145,7 @@ def main():
             print('     b  Show recent bridge messages')
             print('     r  Reconnect the board/bridge')
             print('     e  Energy measurement prerequisites')
+            print('     x  Delete generated artifacts and exit')
             print('     q  Quit and stop menu-owned processes')
             choice = ask('\n  Scenario or tool > ').lower()
             if choice == 'q':
@@ -996,7 +1158,8 @@ def main():
                     print('\n  Full log: ' + str(bridge.log_path))
                 ask('\n  [Enter] Return to scenarios: ')
             elif choice in ('7', '8', '9', '10'):
-                launch_mtc_network(SCENARIOS[int(choice)-1], args, bridge, lock)
+                launch_mtc_network(SCENARIOS[int(choice)-1], args, bridge, lock,
+                                   list_ports)
             elif choice == 'h':
                 phase_instructions()
                 ask('\n  [Enter] Return to scenarios: ')
@@ -1043,7 +1206,11 @@ def main():
             elif choice == 'e':
                 print('Required before campaigns: external acquisition, GPIO phase markers,')
                 print('sample IDs, observed authentication/group, and controlled reset/debugger conditions.')
-                print('This menu records functional evidence only; it acquires no timing or energy samples.')
+                print('This menu records UART/PCAP timing; external energy samples need separate acquisition.')
+            elif choice == 'x':
+                reset_entries = confirm_artifact_reset(artifacts)
+                if reset_entries is not None:
+                    break
             elif choice == 'r':
                 bridge.stop()
                 if not bridge.ensure(list_ports):
@@ -1051,7 +1218,8 @@ def main():
             elif choice.isdigit() and 1 <= int(choice) <= len(SCENARIOS):
                 try:
                     run_scenario(SCENARIOS[int(choice) - 1], args, session, bridge, list_ports)
-                except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+                except (OSError, ValueError, RuntimeError, ImportError, KeyError,
+                        subprocess.TimeoutExpired) as exc:
                     print('Scenario setup/execution error: ' + str(exc))
                     print('No client PASS is inferred. Review the saved logs before retrying.')
             else:
@@ -1059,9 +1227,19 @@ def main():
     except (KeyboardInterrupt, EOFError):
         print('\nStopping menu-owned processes.')
     finally:
-        bridge.stop()
-        lock.close()
-    return 0
+        try:
+            bridge.stop()
+            if reset_entries is not None:
+                try:
+                    clear_artifacts(artifacts, reset_entries)
+                except (OSError, ValueError) as exc:
+                    print('Artifact cleanup incomplete: ' + str(exc))
+                    reset_failed = True
+                else:
+                    print('Generated artifacts removed. Restart ./bin/stm32-lab for a new run.')
+        finally:
+            lock.close()
+    return 1 if reset_failed else 0
 
 
 if __name__ == '__main__':

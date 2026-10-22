@@ -94,6 +94,8 @@ class PacketCapture:
         executable = shutil.which('tcpdump')
         if not executable:
             raise OSError('tcpdump is unavailable; install/configure capture before retrying')
+        if not shutil.which('tshark'):
+            raise OSError('tshark is unavailable; TCP payload audit requires Wireshark CLI')
         interface = 'lo0' if platform.system() == 'Darwin' else 'lo'
         command = [executable, '-i', interface, '-n', '-s', '0', '-U',
                    '-w', str(self.path), 'tcp port 4443 and host 127.0.0.1']

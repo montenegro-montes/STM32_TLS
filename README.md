@@ -64,13 +64,31 @@ pyserial and run:
 
 The launcher waits for the ST-LINK VCP, starts the bridge, and then presents the
 scenario menu with the required client settings. It prepares run variables and
-ELF hashes automatically. Enter selects Release when exactly one Release build
+ELF hashes automatically. It uses the local `mt-tls-lab:local` image and selects
+a current X.509 fixture suite, generating a new private suite under `artifacts/`
+if needed. Earlier suites and the firmware's CA remain unchanged. This automatic
+fixture selection applies to the interactive menu; an explicit `--fixtures`
+path is checked but never replaced. Enter selects Release when exactly one Release build
 exists; other builds remain selectable.
 Firmware builds, flashing, and resets remain manual. Each attempt requires a
 new reset after the server becomes ready and an explicit menu confirmation.
 See [the Docker guide](docker/README.md#interactive-host-menu) for the full flow,
 logs, and manual checks. The operator has confirmed the host coordination flow;
 no image rebuild is needed for host-only changes.
+Before opening the serial port, `stm32-lab` checks that the Docker daemon is
+available and resolves the selected local image to its immutable ID. It repeats
+the image check before a network campaign. These checks do not pull or build an
+image. Use `--image` to select another existing local image.
+
+Menu option `x` deletes every generated entry under this checkout's `artifacts/`,
+including historical PCAP/UART captures, server results, generated X.509 fixtures
+and saved image metadata. It lists the entries and requires typing
+`DELETE ARTIFACTS`; cancellation changes nothing. The bridge stops before
+deletion, the empty menu lock file remains, and the menu exits. Restart
+`./bin/stm32-lab` to begin a new set of runs. Source files, firmware builds,
+external `--results` directories and installed Docker images are unaffected.
+Without Docker or a connected board, use `./bin/stm32-lab --reset-artifacts`
+for the same preview and typed confirmation.
 
 ## Validated increment: MTC Merkle core
 
@@ -141,8 +159,8 @@ private keys are not included in Git. Running the original cases requires the
 matching keys from the private local backup: place them locally at
 `host/certs/ca-key.pem`, `host/certs/server-key.pem`, and
 `host/verification_certs/server-key.pem`, preserving their separation and
-permissions. Do not replace keys or the CA, or regenerate fixtures, to make a
-test pass.
+permissions. Keep the original baseline intact; the interactive menu creates
+separate dated fixtures when validity windows expire.
 
 With those keys and the matching firmware/case, the original commands can be
 run from the repository root in separate terminals:
@@ -160,16 +178,16 @@ packaging is prepared in [docker/README.md](docker/README.md), including the
 classical cases, hybrid positive case, repetitions, and future MTC server
 arguments. The operator reported the existing Docker-backed functional cases working.
 
-`generate_certs.py` and `generate_verification_fixtures.py` remain explicit
-tools: they were not run during the import and reject existing directories.
-The first generator now targets the CA header in
+`generate_certs.py` remains an explicit CA/baseline tool. The menu can invoke
+`generate_verification_fixtures.py` for isolated X.509 suites; this generator
+rejects existing directories. The first generator targets the CA header in
 `firmware/wolfSSL_TLS13/tls13_lab/`. Use a separate laboratory for a new
 generation; preserve earlier fixtures and deliberately update the firmware's
 public CA. Do not change global system trust.
 
-These fixtures are dated October 2026. In particular, `future` ceases to be
-future-dated on October 20 at 20:56:18 UTC. The current bridge uses the Mac's
-actual time; labels alone do not guarantee the expected rejection. See
+The original fixtures are dated October 2026. In particular, their `future`
+certificate ceased to be future-dated on October 20 at 20:56:18 UTC. The menu
+checks the Mac's actual time before selecting an X.509 suite. See
 `host/verification_certs/manifest.json` and `docs/baseline.md`.
 
 ## Provenance and validation
@@ -233,6 +251,10 @@ sequence. Timing and energy measurements are separate work.
 ## Communication and timing evidence
 
 See [capture files, timing boundaries and manual acceptance](docs/communication-evidence.md).
+
+Network firmware modes 1, 2, 3, 9 and 13 record target-side trace events
+and send a framed client verdict after TLS cleanup. The menu saves a matching
+board report with its raw UART evidence.
 
 
 ## STM32 landmark TLS: modes 12 and 13

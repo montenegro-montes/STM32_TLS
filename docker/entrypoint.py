@@ -64,6 +64,7 @@ def stop_process(process):
 
 
 def main():
+    os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--case', choices=('x509', 'mtc-standalone', 'mtc-landmark'), required=True)
     parser.add_argument('--group', choices=GROUPS, required=True)
@@ -159,23 +160,29 @@ def main():
         if interrupted.is_set():
             break
         attempt = results / f'attempt-{number:04d}'
-        attempt.mkdir()
+        attempt.mkdir(mode=0o700)
+        keylog = attempt / 'tls-secrets.keylog'
+        descriptor = os.open(keylog, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(descriptor)
         if args.case == 'x509' and args.group == 'P-256':
             command = [sys.executable, str(X509_SERVER), '--bind', '0.0.0.0',
                        '--port', '4443', '--case', args.scenario,
                        '--fixtures', str(fixtures / 'verification_certs'),
                        '--timeout', str(args.connection_timeout), '--max-connections', '1',
-                       '--log', str(attempt / 'server.jsonl')]
+                       '--log', str(attempt / 'server.jsonl'),
+                       '--keylog-file', str(keylog)]
         else:
             command = [str(OPENSSL), 's_server', '-accept', '4443', '-tls1_3',
                        '-groups', args.group, '-ciphersuites', 'TLS_AES_128_GCM_SHA256',
                        '-cert', str(certificate), '-key', str(key),
-                       '-num_tickets', '0', '-state', '-rev', '-naccept', '1']
+                       '-num_tickets', '0', '-state', '-rev', '-naccept', '1',
+                       '-keylogfile', str(keylog)]
             if args.case != 'x509':
                 command += ['-mtc_id', args.mtc_id]
         record = {'attempt': number, 'started_utc': utc_now(), 'command': command,
                   'timed_out': False, 'interrupted': False, 'server_exit_code': None,
-                  'client_verdict': None, 'negotiated_group': None}
+                  'client_verdict': None, 'negotiated_group': None,
+                  'tls_keylog_file': str(keylog)}
         print(f'ATTEMPT {number}/{args.repetitions}: wait for the listening message, '
               'then reset the board manually.', flush=True)
         with (attempt / 'server.log').open('x') as log:
@@ -206,6 +213,8 @@ def main():
             except OSError as exc:
                 record['launch_error'] = str(exc)
         record['interrupted'] = interrupted.is_set()
+        record['tls_keylog_bytes'] = keylog.stat().st_size
+        record['tls_keylog_sha256'] = sha256(keylog)
         record['finished_utc'] = utc_now()
         write_json(attempt / 'execution.json', record)
         attempts.append(record)

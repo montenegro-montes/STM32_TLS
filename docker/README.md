@@ -44,20 +44,34 @@ containing pyserial and run from the repository root:
 ./bin/stm32-lab
 ```
 
+The menu uses the current local `mt-tls-lab:local` tag by default, so a saved
+image ID is not needed. Before opening the serial port, it checks the Docker
+daemon and resolves that local image to an immutable ID without pulling or
+building. It then checks the public CA, all five X.509
+certificate validity windows and hashes, and the matching server key. It reuses
+an eligible suite in `artifacts/x509-*/` or creates a new private suite there
+with `host/generate_verification_fixtures.py`. Existing suites and the firmware
+trust anchor are preserved. The generator requires the local laboratory CA key
+in `host/certs/ca-key.pem` and `cryptography` in the active Python environment.
+An explicit `--fixtures` path stays fixed and fails if invalid; it is never
+replaced automatically. Certificate generation does not edit or flash firmware.
+
 The executable performs these steps in order:
 
-1. Detect the ST-LINK VCP. If absent, wait up to 60 seconds, then offer another
+1. Check Docker availability and the selected local image.
+2. Select or create a current private X.509 suite.
+3. Detect the ST-LINK VCP. If absent, wait up to 60 seconds, then offer another
    wait or exit. If several matching boards exist, ask which port to use.
-2. Launch the UART bridge and wait for its READY message before showing the menu.
-3. Present five classical X.509 cases, the positive hybrid case, and four MTC
+4. Launch the UART bridge and wait for its READY message before showing the menu.
+5. Present five classical X.509 cases, the positive hybrid case, and four MTC
    combinations: standalone 7/8 use network mode 9; landmark 9/10 use mode 13.
-4. Show the exact `LAB_RUN_TLS13` and `tls_verify_case` settings for the selected
+6. Show the exact `LAB_RUN_TLS13` and `tls_verify_case` settings for the selected
    case. The assignment inside `main()` overrides the header default; change
    that assignment in the project you actually build.
-5. Wait while you build/flash manually, select/hash the ELF, load the saved image
-   identity, check the fixture's temporal condition and matching key presence,
+7. Wait while you build/flash manually, select/hash the ELF, recheck the current
+   image tag, check the fixture's temporal condition and matching key presence,
    and ask for repetitions. No environment exports or `source` command are needed.
-6. Start the existing Docker server image and return to the menu when it exits.
+8. Start the existing Docker server image and return to the menu when it exits.
 
 The menu does not build images/firmware, flash/reset the board, edit client
 configuration, start Docker Desktop, or install dependencies. Close separately
@@ -69,7 +83,8 @@ longer:
 ```
 
 Optional `--image`, `--fixtures`, `--results`, and `--attempt-timeout` arguments
-select an existing image, fixture root, output directory, and per-attempt limit.
+override the default image, select a fixed fixture root, output directory, and
+per-attempt limit.
 Port 4443 remains fixed to match the bridge/server configuration.
 
 Each menu repetition starts a separate container with one server attempt.
@@ -106,6 +121,8 @@ The agent has not exercised this correction against Docker or the board;
 the operator has reported the functional scenarios working.
 
 Bridge logs and selection records are saved under `artifacts/menu/<session>/`.
+New X.509 and MTC PCAPs are written to `artifacts/pcap/`; older captures are
+indexed there by symbolic links without moving the original evidence.
 Each `*-host.json` records the host outcome, selected boot, server exit code,
 and correlated bridge events. `BRIDGE_EVENT` JSON lines include UTC and host
 monotonic timestamps; they are not target timing or energy measurements.
@@ -116,6 +133,16 @@ the menu-owned bridge and any running menu-owned server. Other containers and
 bridges are not stopped. STM32 verdicts must still be read from the firmware;
 server exit status, port detection, and operator-supplied ELF identity are not
 proof of a client PASS or of the bytes flashed.
+
+Rebuild the STM32 Docker image after changing `docker/entrypoint.py` or
+`host/tls_verification_server.py`. New server attempts write a private
+`attempt-0001/tls-secrets.keylog` beneath their server-results directory.
+Load that exact file in Wireshark's TLS key-log preference to decrypt a matching
+PCAP. Keep it private and out of Git. The host now needs `tshark` to verify
+that the PCAP TCP payload matches both TLS byte streams recorded by the bridge;
+missing bytes mark the capture incomplete. See
+[communication evidence](../docs/communication-evidence.md) for the audit and
+the limits of older captures.
 
 The menu separates client edits, build/flash instructions, run setup, and
 execution into numbered sections. Debugger values are shown after the server

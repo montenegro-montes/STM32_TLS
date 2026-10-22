@@ -2,7 +2,8 @@
 """Manual MTC standalone or landmark run: prepare by default, network only with --run.
 
 No firmware build, flash or dependency installation is performed.
-Server exit status never establishes an STM32 PASS. Host timing and raw transport capture; no automatic target compute/energy acquisition.
+Server exit status never establishes an STM32 PASS. The UART report supplies the
+client verdict and trace when it matches the confirmed boot and scenario.
 """
 import argparse
 from datetime import datetime, timezone
@@ -12,8 +13,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
-import shutil
 import signal
 import ssl
 import subprocess
@@ -21,9 +20,16 @@ import sys
 import time
 import uuid
 from mtc_key_lookup import checked_public_key, find_matching_source_key
+from docker_preflight import require_local_image
 
 ROOT=Path(__file__).resolve().parents[1]
 GROUPS={'P-256':'MTC_NETWORK_P256', 'SecP256r1MLKEM768':'MTC_NETWORK_HYBRID'}
+
+
+def network_scenario(profile, group):
+    return ('MTC network',
+            'mtc-landmark' if profile == 'landmark' else 'mtc-standalone',
+            group, 'valid', None, None)
 
 
 def check_window(manifest):
@@ -31,17 +37,6 @@ def check_window(manifest):
     if not manifest['valid_from']<=now<=manifest['valid_until']:
         raise ValueError('Public fixture is outside its real UTC validity intersection; no historical clock fallback')
     return now
-
-
-def image_identity(image):
-    if shutil.which('docker') is None:
-        raise ValueError('Docker CLI is required for --run; no installation attempted')
-    result=subprocess.run(['docker','image','inspect','--format','{{.Id}}',image],
-                          capture_output=True,text=True,timeout=30)
-    identity=result.stdout.strip()
-    if result.returncode or not re.fullmatch(r'sha256:[0-9a-f]{64}',identity):
-        raise ValueError('Cannot resolve the existing Docker image to an immutable ID')
-    return identity
 
 
 def print_client_checks(manifest,profile):
@@ -62,7 +57,7 @@ def print_client_checks(manifest,profile):
     print('  mtc_net_negotiated_group must equal mtc_net_requested_group for the chosen build.')
     print('  TARGET WALL TIMING (both modes 9 and 13), read only once mtc_net_done=1:')
     print('  mtc_net_phase_elapsed_ms[0..11], mtc_net_phase_observed_mask, mtc_net_total_elapsed_ms')
-    print('  Phase 6 includes UART waits. Save observed debugger values with this attempt.')
+    print('  Phase 6 includes UART waits. Use debugger values if the UART report is missing.')
     print('  Host/server status alone is not a client PASS.')
 
 
@@ -177,6 +172,7 @@ def main():
                     name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
                     for name in ('host/mtc_network_run.py','host/scenario_menu.py','host/uart_tcp_bridge.py',
                                  'host/session_control.py','host/evidence.py','host/mtc_key_lookup.py',
+                                 'host/pcap_layout.py','host/x509_fixture_manager.py',
                                  'firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.c',
                                  'firmware/wolfSSL_TLS13/mtc_core/mtc_tls_port.c',
                                  'firmware/wolfSSL_TLS13/mtc_core/mtc_network_landmark_fixture.c',
@@ -198,7 +194,7 @@ def main():
             return 0
         image=args.image or values.get('IMAGE_ID')
         if not image: raise ValueError('Provide --image or prepare a saved image ID first')
-        image_id=image_identity(image)
+        image_id=require_local_image(image)
         try:
             from serial.tools import list_ports
         except ImportError:
@@ -223,23 +219,35 @@ def main():
                 '--mtc-cert',('mtc-network-landmark' if args.profile=='landmark' else 'mtc-network')+'/server.pem','--mtc-key','keys/server-key.pem',
                 '--mtc-id',manifest['server_credential_id']]
         record.update(image_id=image_id,network_started=True,server_command=server,
-                      semantics='one server attempt; STM32 verdict requires manual debugger evidence')
+                      semantics='one server attempt; STM32 verdict requires a matching UART report')
         atomic_text(record_path,json.dumps(record,indent=2)+'\n')
         try:
-            attempt,_=execute_attempt(server,name,attempt_id,1,args,session,bridge,results)
+            attempt, _ = execute_attempt(
+                server, name, attempt_id, 1, args, session, bridge, results,
+                scenario=network_scenario(args.profile, args.group))
             record['attempt']=attempt
         finally:
             record['finished_utc']=datetime.now(timezone.utc).isoformat()
             saved=session/(attempt_id+'-host.json')
             if saved.is_file() and 'attempt' not in record:
                 record['attempt']=json.loads(saved.read_text())
+            if 'attempt' in record:
+                record['client_verdict']=record['attempt'].get('client_verdict')
             atomic_text(record_path,json.dumps(record,indent=2)+'\n')
         print('\n'+'='*72)
-        print('  SERVER RESULT - inspect STM32 before declaring PASS')
+        print('  RUN RESULT - correlate server, UART and PCAP evidence')
         print('='*72)
         print('  Host outcome:',record['attempt']['outcome'])
         print('  Server exit code:',record['attempt']['server_exit_code'])
-        print_client_checks(manifest,args.profile)
+        verdict=record['attempt'].get('client_verdict')
+        print('  STM32 UART verdict:', ('SELF-REPORTED PASS' if verdict['passed'] else 'SELF-REPORTED FAIL')
+              if verdict else 'MISSING - inspect saved UART evidence')
+        if verdict:
+            print('  STM32 check mask:', verdict.get('check_mask'))
+            print('  STM32 signer mask:', verdict.get('mtc_signer_mask'))
+            print('  STM32 trace complete:', record['attempt'].get('target_trace_complete'))
+        else:
+            print_client_checks(manifest,args.profile)
         print('  Server results:',record['attempt']['server_results'])
         print('  Bridge/host evidence:',session)
         print('Record:',record_path)

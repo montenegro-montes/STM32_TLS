@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate isolated X.509 fixtures using the existing LAB CA.
 User runs this locally; existing certs/ and firmware trust are never changed.
-Requires cryptography >= 42 in the active Python environment.
+Requires cryptography in the active Python environment.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -34,10 +34,11 @@ def main():
     if public_bytes(ca.public_key()) != public_bytes(ca_key.public_key()):
         ap.error('CA certificate and private key do not match')
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    try:
-        before, after = ca.not_valid_before_utc, ca.not_valid_after_utc
-    except AttributeError:
-        ap.error('This script requires cryptography>=42')
+    before = getattr(ca, 'not_valid_before_utc', None)
+    after = getattr(ca, 'not_valid_after_utc', None)
+    if before is None or after is None:
+        before = ca.not_valid_before.replace(tzinfo=timezone.utc)
+        after = ca.not_valid_after.replace(tzinfo=timezone.utc)
     if not before <= now < after:
         ap.error('Existing lab CA is not currently valid; check Mac time and baseline CA')
     if after <= now + timedelta(days=3):

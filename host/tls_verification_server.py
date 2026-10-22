@@ -23,6 +23,8 @@ def main():
     ap.add_argument('--max-connections', type=int, default=0,
                     help='stop after this many connections; 0 means unlimited')
     ap.add_argument('--log', type=Path, help='optional append-only JSONL evidence file')
+    ap.add_argument('--keylog-file', type=Path,
+                    help='private NSS-format TLS secrets for an authorized lab capture')
     args = ap.parse_args()
     if args.timeout <= 0: ap.error('--timeout must be positive')
     if args.max_connections < 0: ap.error('--max-connections must not be negative')
@@ -31,6 +33,8 @@ def main():
     info = manifest['cases'][args.case]
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+    if args.keylog_file:
+        ctx.keylog_filename = str(args.keylog_file)
     ctx.load_cert_chain(args.fixtures / f'{args.case}.pem', args.fixtures / 'server-key.pem')
     ctx.set_ecdh_curve('prime256v1')
     ctx.num_tickets = 0

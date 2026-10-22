@@ -53,8 +53,9 @@ Select **7: MTC standalone / P-256**. The menu explains the build settings and
 checks the one key path in the pinned source snapshot against the public
 certificate. It asks for a key path only if no match is found; enter that path
 without shell quotes. Press Enter at the ELF prompt to use this repository's Release build.
-The menu stops its own bridge and hands over to the dedicated launcher, which
-owns a single fresh bridge/server attempt and releases them on exit. The key is
+The menu stops its own bridge while the dedicated launcher owns one fresh
+bridge/server attempt. When it finishes, the menu reconnects its bridge and
+shows the scenario list again. The key is
 not copied. Host preflight checks its public SPKI against the fixed certificate
 before starting the network attempt; an unrelated X.509 key cannot be substituted.
 
