@@ -35,13 +35,15 @@
 #include "test_mtc_tls_landmark.h"
 #include "mtc_network_client.h"
 #include "lab_trace.h"
+#include "lab_runtime.h"
 /* USER CODE END Includes */
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 /* USER CODE END PTD */
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* 13 = landmark MTC TLS network; 12 = offline landmark TLS adapter;
+/* 14 = reset-driven UART menu; no debugger required.
+ * 13 = landmark MTC TLS network; 12 = offline landmark TLS adapter;
  * 11 = offline complete landmark credential;
  * 10 = offline landmark store/membership;
  * 9 = standalone MTC TLS network; 8 = offline TLS adapter contract;
@@ -51,7 +53,7 @@
  * 3 = hybrid TLS;
  * 2 = X.509 cases;
  * 1 = classical TLS; 0 = existing crypto tests and UART echo. */
-#define LAB_RUN_TLS13 9
+#define LAB_RUN_TLS13 14
 /* USER CODE END PD */
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
@@ -107,7 +109,7 @@ static void finish_network_trace(uint8_t mode, uint8_t group, uint8_t scenario,
 int main(void)
 {
   /* USER CODE BEGIN 1 */
-	tls_verify_case = 5;
+	tls_verify_case = TLS_VERIFY_VALID;
   /* USER CODE END 1 */
   /* MCU Configuration--------------------------------------------------------*/
   /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
@@ -123,11 +125,15 @@ int main(void)
   MX_RNG_Init();
   MX_LPUART1_UART_Init();
   /* USER CODE BEGIN 2 */
-#if LAB_RUN_TLS13 == 13
+#if LAB_RUN_TLS13 == 14
+  HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(LPUART1_IRQn);
+  (void)lab_runtime_run(&hlpuart1, finish_network_trace);
+#elif LAB_RUN_TLS13 == 13
   lab_trace_begin();
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
-  (void)mtc_network_landmark_fixture_run(&hlpuart1, MTC_NETWORK_P256);
+  (void)mtc_network_landmark_fixture_run(&hlpuart1, MTC_NETWORK_HYBRID); //MTC_NETWORK_HYBRID, MTC_NETWORK_P256
   finish_network_trace(13u, (uint8_t)mtc_net_group_profile, 255u,
                        (uint8_t)(mtc_net_done && mtc_net_passed), mtc_net_result);
   __NOP(); /* Breakpoint: inspect mtc_net_* and landmark store result. */
@@ -144,7 +150,7 @@ int main(void)
   lab_trace_begin();
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
-  (void)mtc_network_fixture_run(&hlpuart1, MTC_NETWORK_P256);
+  (void)mtc_network_fixture_run(&hlpuart1, MTC_NETWORK_HYBRID); //MTC_NETWORK_HYBRID, MTC_NETWORK_P256
   finish_network_trace(9u, (uint8_t)mtc_net_group_profile, 255u,
                        (uint8_t)(mtc_net_done && mtc_net_passed), mtc_net_result);
   __NOP(); /* Breakpoint: inspect mtc_net_* after the real TLS exchange. */
@@ -207,6 +213,9 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+#if LAB_RUN_TLS13 == 14
+      __WFI(); /* One completed runtime run; wait for the next physical reset. */
+#endif
 #if !LAB_RUN_TLS13
 	  uint8_t rx;
 	      if (HAL_UART_Receive(&hlpuart1, &rx, 1, 100) == HAL_OK)

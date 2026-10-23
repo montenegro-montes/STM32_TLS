@@ -1,0 +1,142 @@
+"""Estimated phase energy from one optional GPIO/TGI origin; no exact-clock claim."""
+import csv
+from decimal import Decimal
+from pathlib import Path
+
+
+PHASES = {
+    'preparation_and_tls': ('time_ready', 'checks_end'),
+    'tls_handshake': ('connect_begin', 'connect_end'),
+    'ca_load': ('ca_load_begin', 'ca_load_end'),
+    'authority_load': ('authority_begin', 'authority_end'),
+    'landmark_import': ('landmark_import_begin', 'landmark_import_end'),
+    'certificate_processing_inclusive': ('cert_begin', 'cert_end'),
+    'mtc_parse_policy_inclusive': ('mtc_parse_begin', 'mtc_parse_end'),
+    'merkle_proof': ('merkle_begin', 'merkle_end'),
+    'cosignatures': ('cosign_begin', 'cosign_end'),
+    'landmark_proof': ('landmark_proof_begin', 'landmark_proof_end'),
+    'peer_public_key_import': ('peer_key_begin', 'peer_key_end'),
+    'post_connect_checks': ('connect_end', 'checks_end'),
+    'application_inclusive': ('checks_end', 'application_end'),
+    'cleanup_inclusive': ('application_end', 'run_end'),
+}
+
+
+def phase_windows(record, metadata, duration):
+    sync = metadata.get('synchronization')
+    if metadata.get('trigger_mode', 'software') != 'hardware' or not isinstance(sync, dict):
+        raise ValueError('Software acquisition has no physical phase origin')
+    ack = record.get('runtime_selection_ack') or {}
+    if (sync.get('profile') != 'pf13-single-edge-v1' or sync.get('origin_event') != 'energy_sync' or
+            sync.get('attempt_id') != record.get('attempt_id') or
+            not sync.get('ready_id') or sync['ready_id'] != record.get('runtime_ready_id') or
+            ack.get('attempt_id') != record.get('attempt_id') or
+            ack.get('ready_id') != sync['ready_id'] or ack.get('hardware_trigger') is not True or
+            (record.get('gpio_sync') or {}).get('synchronization') != sync):
+        raise ValueError('GPIO anchor and runtime selection are not associated with this attempt')
+    arm_ns = metadata.get('armed_ack_received_monotonic_ns')
+    probe = sync.get('probe_requested_host_monotonic')
+    first_ns = metadata.get('first_sample_received_monotonic_ns')
+    ack_time = sync.get('probe_ack_host_monotonic')
+    if (not isinstance(arm_ns, int) or not isinstance(probe, (int, float)) or
+            not isinstance(first_ns, int) or not isinstance(ack_time, (int, float)) or
+            not arm_ns <= int(probe * 1e9) <= first_ns or ack_time < probe or
+            sync.get('first_sample_received_monotonic_ns') != first_ns):
+        raise ValueError('Hardware arming/probe/sample ordering is not confirmed')
+    report = record.get('client_verdict') or {}
+    if (record.get('target_trace_complete') is not True or report.get('passed') is not True or
+            report.get('cycle_counter_enabled') is not True or report.get('overflow') is not False):
+        raise ValueError('Complete successful cycle trace required for detailed energy')
+    hz = report.get('core_clock_hz')
+    if type(hz) is not int or hz <= 0:
+        raise ValueError('Missing MCU clock frequency')
+    points = {}
+    for point in report.get('points', []):
+        name = point['event']
+        if name in points:
+            raise ValueError('Ambiguous duplicate trace events')
+        points[name] = point
+    if 'energy_sync' not in points:
+        raise ValueError('Firmware did not report the physical GPIO origin')
+    if not report['points'] or report['points'][0]['event'] != 'energy_sync':
+        raise ValueError('GPIO origin must be the first reported trace event')
+    origin = points['energy_sync']
+    step = Decimal(1) / metadata['sample_rate_hz']
+
+    def seconds(point):
+        ticks = (point['target_tick_ms'] - origin['target_tick_ms']) & 0xffffffff
+        cycles = (point['target_cycle32'] - origin['target_cycle32']) & 0xffffffff
+        value = Decimal(cycles) / hz
+        if abs(value - Decimal(ticks) / 1000) > Decimal('0.002'):
+            raise ValueError('Cycle origin disagrees with tick span; clock/wrap cannot be resolved')
+        return value
+
+    windows, unavailable = {}, {}
+    end_of_samples = Decimal(str(duration))
+    for name, (begin, end) in PHASES.items():
+        if begin not in points or end not in points:
+            continue
+        first, last = seconds(points[begin]), seconds(points[end])
+        if first < 0 or last <= first or last > end_of_samples:
+            unavailable[name] = dict(status='UNAVAILABLE', reason='Phase is outside the preserved sample span')
+        elif last - first < 2 * step:
+            unavailable[name] = dict(status='UNAVAILABLE', reason='Phase shorter than two sample intervals')
+        else:
+            windows[name] = (first, last)
+    return windows, unavailable
+
+
+def integrate_phase_windows(path, windows, rate, voltage):
+    """Integrate clipped linear sample segments in a single pass; windows may overlap."""
+    charge = {name: Decimal(0) for name in windows}
+    covered = {name: Decimal(0) for name in windows}
+    step, reference = Decimal(1) / rate, Decimal(str(voltage))
+    previous = None
+    with Path(path).open(newline='') as source:
+        for index, row in enumerate(csv.DictReader(source)):
+            current = Decimal(row['current_a'])
+            if not current.is_finite() or current < 0 or int(row['record_id']) != index:
+                raise ValueError('Invalid sample stream during phase integration')
+            now = index * step
+            if previous is not None:
+                before, initial = previous
+                for name, (start, end) in windows.items():
+                    left, right = max(before, start), min(now, end)
+                    if right <= left:
+                        continue
+                    left_current = initial + (current - initial) * (left - before) / step
+                    right_current = initial + (current - initial) * (right - before) / step
+                    charge[name] += (left_current + right_current) * (right - left) / 2
+                    covered[name] += right - left
+            previous = (now, current)
+    result = {}
+    for name, (start, end) in windows.items():
+        if abs(covered[name] - (end - start)) > Decimal('1e-15'):
+            raise ValueError('Samples do not cover the full requested phase')
+        energy = charge[name] * reference
+        result[name] = dict(status='ESTIMATED', start_offset_s=float(start),
+                            end_offset_s=float(end), duration_s=float(end - start),
+                            energy_j=float(energy), current_mean_a=float(charge[name] / (end - start)))
+    return result
+
+
+def analyze_phase_energy(record, metadata, path, duration):
+    result = dict(status='UNAVAILABLE', tls_energy_j=None,
+                  method='GPIO-origin plus MCU cycle offsets and linear sample interpolation',
+                  clock_drift_calibrated=False, trigger_latency_calibrated=False,
+                  sample_zero='Assumed at GPIO origin; first-sample trigger offset is uncalibrated',
+                  nested_phases_additive=False)
+    try:
+        windows, unavailable = phase_windows(record, metadata, duration)
+        if not windows:
+            raise ValueError('No phase has sufficient sampled coverage')
+        phases = integrate_phase_windows(path, windows, metadata['sample_rate_hz'], metadata['voltage_reference_v'])
+        phases.update(unavailable)
+        tls = phases.get('tls_handshake', {})
+        result.update(status='ESTIMATED', phases=phases,
+                      tls_energy_j=tls.get('energy_j'),
+                      sample_interval_s=1 / metadata['sample_rate_hz'],
+                      timing_note='Sample resolution is not absolute accuracy; trigger/code latency and clock drift remain uncalibrated')
+    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, csv.Error) as exc:
+        result['reason'] = str(exc)
+    return result

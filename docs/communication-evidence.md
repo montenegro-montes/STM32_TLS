@@ -76,7 +76,7 @@ The key log also cannot restore packets missing from a PCAP.
 Analyze an attempt with:
 
 ```bash
-./bin/stm32-pcap-analyze "artifacts/pcap/<attempt>.pcap" "artifacts/pcap/<attempt>.keylog"
+./bin/stm32-analyze "artifacts/pcap/<attempt>.pcap" "artifacts/pcap/<attempt>.keylog"
 ```
 
 The tool associates the key by ClientHello

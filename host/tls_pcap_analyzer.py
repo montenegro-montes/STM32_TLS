@@ -1,4 +1,4 @@
-"""Correlate decrypted TLS wire evidence with pinned fixtures and target reports."""
+"""Analyze saved TLS/PCAP evidence, STM32 reports and available acquisition energy."""
 import argparse
 import base64
 from decimal import Decimal, InvalidOperation
@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from acquisition_analysis import analyze_acquisition, print_acquisition
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ('frame.number', 'frame.time_epoch', 'frame.len', 'ip.len',
@@ -314,16 +315,22 @@ def mounted_fixtures(command):
     return None
 
 
-def resolve_record(pcap, explicit):
+def resolve_record_path(pcap, explicit):
     if explicit:
-        return json.loads(Path(explicit).read_text())
+        return Path(explicit)
     name = Path(pcap).stem
     matches = list((ROOT / 'artifacts/menu').glob('*/' + name + '-host.json'))
     matches += list((ROOT / 'artifacts/x509-network').glob('*/' + name + '-host.json'))
     matches += list((ROOT / 'artifacts/mtc-network').glob('*/' + name + '-host.json'))
+    matches += list((ROOT / 'artifacts/measurement').glob('*/' + name + '-host.json'))
     if len(matches) > 1:
         raise ValueError('More than one host record matches this attempt; pass --record')
-    return json.loads(matches[0].read_text()) if matches else None
+    return matches[0] if matches else None
+
+
+def resolve_record(pcap, explicit):
+    path = resolve_record_path(pcap, explicit)
+    return json.loads(path.read_text()) if path else None
 
 
 def parse_rows(rows, randoms):
@@ -471,11 +478,14 @@ def main(argv=None):
     parser.add_argument('--fixtures', type=Path,
                         help='X.509 suite root containing verification_certs')
     parser.add_argument('--json', type=Path, help='save a secrets-free analysis report')
+    parser.add_argument('--power-dir', type=Path,
+                        help='relocated directory containing capture.json and matching power files')
     args = parser.parse_args(argv)
     try:
         if not args.pcap.is_file() or not args.keylog.is_file():
             raise ValueError('PCAP and TLS key log must exist')
-        record = resolve_record(args.pcap, args.record)
+        record_path = resolve_record_path(args.pcap, args.record)
+        record = json.loads(record_path.read_text()) if record_path else None
         command = record.get('command', []) if record else []
         case = args.case or option(command, '--case')
         group = args.group or option(command, '--group')
@@ -541,6 +551,8 @@ def main(argv=None):
                       keylog_random_count=len(randoms))
         failed = any(c['status'] == 'FAIL' for c in result['checks'])
         result['status'] = 'FAIL' if failed else 'PASS' if record else 'PARTIAL'
+        result['tls_status'] = result['status']
+        result['power'] = analyze_acquisition(record, record_path, args.pcap, args.power_dir)
         if args.json:
             args.json.parent.mkdir(parents=True, exist_ok=True)
             args.json.write_text(json.dumps(result, indent=2) + '\n')
@@ -613,11 +625,13 @@ def main(argv=None):
                 print(f"    {name:<37} {value['target_tick_ms']} ms tick{precise}")
             if not result['target_timing']['trace_complete']:
                 print('    Trace completeness not confirmed in the host record.')
-        print('  Scope: ' + result['scope'])
+        print('  PCAP scope: ' + result['scope'])
         if case != 'x509':
             print('  MTC semantic validation is correlated STM32 self-report, not independently proven by PCAP.')
         if not record:
             print('  No matching host record: STM32 verdict and capture completeness unconfirmed.')
+        print('  TLS evidence status: ' + result['tls_status'])
+        print_acquisition(result['power'])
         return 1 if failed else 0
     except (OSError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, 'Analysis unavailable: ' + str(exc) + '\n')

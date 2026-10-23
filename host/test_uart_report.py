@@ -4,6 +4,13 @@ from uart_frames import Decoder, REPORT, encode, parse_report, trace_complete
 
 
 class ReportProtocolTests(unittest.TestCase):
+    def test_optional_gpio_event_preserves_report_header_format(self):
+        header = (bytes(16) + bytes((1, 2, 1, 1)) + bytes(4) + bytes((1,)) +
+                  (120000000).to_bytes(4, 'big') + bytes((1, 0)) + bytes(4) + bytes(8) + bytes((0,)))
+        parsed = parse_report(header + bytes((25,)) + bytes(8))
+        self.assertEqual(parsed['version'], 1)
+        self.assertEqual(parsed['points'][0]['event'], 'energy_sync')
+
     def test_framed_report_and_signed_failure(self):
         payload = (bytes.fromhex('0102030405060708') +
                    bytes.fromhex('1112131415161718') +

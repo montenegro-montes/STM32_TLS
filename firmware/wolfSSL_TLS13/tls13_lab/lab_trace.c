@@ -1,4 +1,5 @@
 #include "lab_trace.h"
+#include "lab_energy.h"
 #include <string.h>
 
 #define LAB_TRACE_CAP 40u
@@ -19,6 +20,7 @@ static void put64(uint8_t *p, uint64_t n)
 
 void lab_trace_begin(void)
 {
+    lab_energy_init();
     count=overflow=0;active=1;
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CYCCNT=0;
@@ -30,6 +32,7 @@ void lab_trace_mark(uint8_t event)
 {
     uint8_t slot=count;
     if(!active)return;
+    lab_energy_event(event);
     if(slot>=LAB_TRACE_CAP){overflow=1;return;}
     points[slot].code=event;
     points[slot].tick=HAL_GetTick();

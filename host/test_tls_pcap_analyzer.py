@@ -29,19 +29,33 @@ def row(number, direction, types='', random='', group='', sni='', cipher='', cer
 
 
 class AnalyzerTest(unittest.TestCase):
-    def test_resolve_x509_network_and_legacy_menu_records(self):
+    def test_resolve_all_menu_record_locations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for directory, attempt in (('x509-network/run-new', 'new-a0001'),
-                                       ('menu/session-old', 'old-a0001')):
+                                       ('menu/session-old', 'old-a0001'),
+                                       ('mtc-network/run-mtc', 'mtc-a0001'),
+                                       ('measurement/measure-new', 'measure-a0001')):
                 target = root / 'artifacts' / directory
                 target.mkdir(parents=True)
                 (target / (attempt + '-host.json')).write_text(
                     json.dumps({'attempt_id': attempt}))
             with patch('tls_pcap_analyzer.ROOT', root):
-                for attempt in ('new-a0001', 'old-a0001'):
+                for attempt in ('new-a0001', 'old-a0001', 'mtc-a0001', 'measure-a0001'):
                     self.assertEqual(resolve_record(attempt + '.pcap', None)['attempt_id'],
                                      attempt)
+
+    def test_measurement_record_collision_requires_explicit_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for directory in ('measurement/run-new', 'menu/session-old'):
+                target = root / 'artifacts' / directory
+                target.mkdir(parents=True)
+                (target / 'same-a0001-host.json').write_text(
+                    json.dumps({'attempt_id': 'same-a0001'}))
+            with patch('tls_pcap_analyzer.ROOT', root):
+                with self.assertRaisesRegex(ValueError, 'More than one host record'):
+                    resolve_record('same-a0001.pcap', None)
 
     def setUp(self):
         self.random = 'ab' * 32

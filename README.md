@@ -1,7 +1,53 @@
 # STM32_TLS
 
+## Reset-driven measurement menu
+
+The new `bin/stm32-measure` selects TLS over UART with one mode-14 firmware,
+one run per board reset and no debugger. Build/flash mode 14 once, then run
+`sh ./bin/stm32-measure --no-meter` to save TLS reports, UART/TCP logs, PCAP and
+available timing without connecting the energy meter (`--functional-only` is
+also accepted). The menu contains X.509/P-256, X.509/SecP256r1MLKEM768, MTC standalone/P-256,
+MTC standalone/SecP256r1MLKEM768, MTC landmark/P-256 and MTC landmark/SecP256r1MLKEM768. Negative
+X.509 cases remain in `stm32-lab`.
+Menu option `c` lists and clears generated artifacts after an explicit `CLEAN`
+confirmation, retaining the active lock, repository firmware and host credentials.
+Option `p` switches off only VOUT and verifies OFF between runs. On `q`, the
+menu offers to switch VOUT off or leave it unchanged; AUX is preserved.
+With a direct V3PWR, selecting TLS now requests a 100 ms target power-cycle
+reset before acquisition and requires a fresh board READY. `--manual-reset` or
+menu `r` disables it. Without a meter, reset stays manual. If the pulse does
+not reboot the MCU, the runner requests manual reset and keeps TLS blocked.
+
+The default workflow prepares automatic STLINK-V3PWR current acquisition through
+its PWR virtual COM port. Port detection runs before the TLS menu; if the meter
+is not found, startup offers retry, manual selection or continuing without it.
+Software triggering remains the default. Optional `--sync-gpio` (or menu `s`)
+checks PF13/TGI before TLS and falls back to software capture if unavailable.
+With new firmware and the cable, analysis can estimate phase energy; trigger
+latency and clock drift remain uncalibrated. See
+[optional GPIO synchronization](docs/optional-gpio-sync.md). An external-export backend is also available.
+See [the complete procedure](docs/reset-measurement-menu.md). Sources are
+prepared; no build, hardware run or tests were executed by the agent.
+
 wolfSSL client for NUCLEO-L4R5ZI-P, carrying TLS over LPUART1/ST-LINK VCP.
 The project includes operator-validated offline MTC checks and standalone and landmark TLS network clients for P-256 and SecP256r1MLKEM768.
+
+## Saved-run analysis
+
+`stm32-analyze` combines TLS/PCAP checks, the matching STM32 report and trace,
+and automatically available whole-acquisition current/power/energy estimates.
+If power data are absent or invalid, it displays an unavailable message.
+
+```sh
+chmod +x ./bin/stm32-analyze
+./bin/stm32-analyze artifacts/pcap/YOUR_ATTEMPT.pcap artifacts/pcap/YOUR_ATTEMPT.keylog
+```
+
+Alternatively use `python3 ./bin/stm32-analyze ...` without changing permissions.
+The analyzer locates the matching `power/` directory from the host record and
+verifies metadata, hashes and sample continuity. It reports acquisition energy
+and, only with the optional retained GPIO anchor, estimated phase energy. Missing/incomplete power data leave the TLS analysis
+available with a separate power diagnostic. See [analysis details](docs/run-analysis.md).
 
 ## Contents
 
@@ -252,9 +298,15 @@ sequence. Timing and energy measurements are separate work.
 
 See [capture files, timing boundaries and manual acceptance](docs/communication-evidence.md).
 
-Network firmware modes 1, 2, 3, 9 and 13 record target-side trace events
+The six-profile [energy campaign plan](docs/energy-campaign.md) can be created
+offline with `./bin/stm32-energy plan`. It records no power samples and does not
+assume a validated connection between the NUCLEO-L4R5ZI-P and STLINK-V3PWR.
+Network firmware modes 1, 2, 3, 9 and 13 now record target-side trace events
 and send a framed client verdict after TLS cleanup. The menu saves a matching
-board report with its raw UART evidence.
+board report with its raw UART evidence, so a measured run can execute without
+debugger breakpoints. These target timestamps cannot yet be converted to
+per-stage joules: the V3PWR supply path and physical trace-to-sample alignment
+still need validation. See the measurement points and limitations in the plan.
 
 
 ## STM32 landmark TLS: modes 12 and 13

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyze one STM32 TLS PCAP and its exact-attempt TLS key log."""
+"""Analyze saved STM32 TLS, PCAP, trace and available whole-acquisition energy."""
 from pathlib import Path
 import sys
 

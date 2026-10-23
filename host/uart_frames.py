@@ -17,6 +17,7 @@ TRACE_NAMES = {
     19: 'cosign_begin', 20: 'cosign_end',
     21: 'landmark_proof_begin', 22: 'landmark_proof_end',
     23: 'peer_key_begin', 24: 'peer_key_end',
+    25: 'energy_sync',
 }
 CHECK_NAMES = (
     'credential', 'native_certificate_verify', 'native_finished_state', 'group',

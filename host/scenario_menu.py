@@ -29,6 +29,8 @@ from x509_fixture_manager import ensure_suite
 from pcap_layout import index_legacy_pcaps, link_attempt_keylog
 from artifact_reset import artifact_entries, clear_artifacts
 from docker_preflight import require_local_image
+from gpio_sync import PowerStart
+from board_reset import BoardReset
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = [
@@ -213,6 +215,8 @@ class Bridge:
                    '--host', '127.0.0.1', '--tcp-port', '4443',
                    '--session-gate', str(self.control.path),
                    '--evidence-dir', str(evidence_dir)]
+        if getattr(self.args, 'runtime_control', None):
+            command += ['--runtime-control', str(self.args.runtime_control)]
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True,
                                    errors='replace', start_new_session=True)
@@ -241,6 +245,25 @@ class Bridge:
                                 self.state.update(boot_id=item['boot_id'],
                                                   boot_monotonic=item['monotonic'])
                                 self.last_status = 'Boot observed; waiting for permission'
+                            elif name == 'runtime_ready':
+                                self.state.update(runtime_ready_id=item['ready_id'],
+                                                  runtime_capabilities=item['capabilities'],
+                                                  runtime_ready_monotonic=item['monotonic'],
+                                                  runtime_energy_marker=item['energy_marker'],
+                                                  runtime_selected=None,
+                                                  runtime_probe_ack=None,
+                                                  boot_id=None, boot_monotonic=None)
+                                self.last_status = 'Runtime firmware ready; waiting for TLS selection'
+                            elif name == 'runtime_selected':
+                                self.state['runtime_selected'] = dict(item)
+                                self.last_status = 'TLS option acknowledged; waiting for TLS boot'
+                            elif name == 'runtime_probe_ack':
+                                self.state['runtime_probe_ack'] = dict(item)
+                            elif name == 'uart_status':
+                                self.state.update(uart_rx_bytes=item['rx_bytes'],
+                                                  uart_rx_frames=item['rx_frames'],
+                                                  uart_framing_errors=item['framing_errors'],
+                                                  runtime_state=item['runtime_state'])
                             elif name == 'serial_error':
                                 self.state['serial_ready'] = False
                                 self.last_status = 'Serial unavailable: ' + item.get('reason', '')
@@ -425,9 +448,17 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
             child.stdout.close()
             messages.put(('eof', '', time.monotonic()))
 
-    section(f'ATTEMPT {index} - fresh server, explicit reset and permission')
+    runtime_choice = getattr(args, 'runtime_choice', None)
+    power_capture = getattr(args, 'runtime_power_capture', None)
+    power_start = PowerStart(power_capture, getattr(args, 'sync_gpio', False), attempt_id, deadline)
+    board_reset = BoardReset(power_capture, automatic=(runtime_choice is not None and
+                             getattr(args, 'auto_reset', False)))
+    title = ('runtime selection after reset' if runtime_choice is not None
+             else 'fresh server, explicit reset and permission')
+    section(f'ATTEMPT {index} - {title}')
     field('Attempt ID', attempt_id)
-    field('Total limit', f'{args.attempt_timeout:g} seconds, including your confirmation')
+    limit_scope = 'including board reset and setup' if runtime_choice is not None else 'including your confirmation'
+    field('Total limit', f'{args.attempt_timeout:g} seconds, {limit_scope}')
     field('Full server log', log_path)
     field('PCAP', capture.path)
     ready_at = None
@@ -435,6 +466,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
     granted = False
     eof = False
     report_deadline = None
+    selection_sent = False
+    next_runtime_diagnostic = None
     try:
         capture.start()
         process = subprocess.Popen(command, cwd=ROOT, start_new_session=True,
@@ -444,6 +477,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
         reader.start()
         while True:
             capture.check()
+            if power_capture is not None and selection_sent:
+                power_capture.check()
             while True:
                 try:
                     kind, line, observed = messages.get_nowait()
@@ -457,16 +492,26 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                 if args.verbose:
                     print(line, end='', flush=True)
                 else:
-                    server_event(line)
+                    if not (runtime_choice is not None and
+                            (line.strip() == 'ACCEPT' or line.strip().startswith('LISTENING '))):
+                        server_event(line)
                 text = line.strip()
                 if ready_at is None and (text == 'ACCEPT' or text.startswith('LISTENING ')):
                     ready_at = observed
                     old_boot = bridge.snapshot()['boot_id']
                     record['server_ready_monotonic'] = ready_at
-                    print('\n  1. RESET the board once and let it RUN without breakpoints for timing.')
-                    print('  2. Press Enter here after the new boot starts.')
-                    print('  Resume alone at the previous final breakpoint is insufficient.')
-                    print('  [Enter] Confirm reset / [b] Cancel remaining attempts: ', end='', flush=True)
+                    if runtime_choice is not None:
+                        next_runtime_diagnostic = observed + 10
+                        if board_reset.automatic:
+                            print('\n  SERVER READY. Automatic target reset will precede acquisition.')
+                        else:
+                            print('\n  SERVER READY. Waiting for runtime firmware. RESET the board if needed.')
+                        print('  Selection and TLS permission follow automatically; no debugger or Enter.')
+                    else:
+                        print('\n  1. RESET the board once and let it RUN without breakpoints for timing.')
+                        print('  2. Press Enter here after the new boot starts.')
+                        print('  Resume alone at the previous final breakpoint is insufficient.')
+                        print('  [Enter] Confirm reset / [b] Cancel remaining attempts: ', end='', flush=True)
             if process.poll() is not None and eof:
                 if granted and report_deadline is None:
                     report_deadline = min(deadline, time.monotonic() + 3.0)
@@ -496,7 +541,67 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                 record['outcome'] = 'unexpected_reset'
                 print('\n  New boot during an active attempt. The attempt is invalidated.')
                 break
-            if ready_at is not None and not granted:
+            if ready_at is not None and not granted and runtime_choice is not None:
+                state = bridge.snapshot()
+                reset_ready = board_reset.advance(state)
+                record['board_reset'] = dict(board_reset.info)
+                if not reset_ready:
+                    time.sleep(0.05)
+                    continue
+                nonce = state.get('runtime_ready_id')
+                if not nonce and time.monotonic() >= next_runtime_diagnostic:
+                    next_runtime_diagnostic = time.monotonic() + 15
+                    diagnostic = {name: state.get(name) for name in
+                                  ('uart_rx_bytes', 'uart_rx_frames', 'uart_framing_errors', 'runtime_state')}
+                    diagnostic['observed_monotonic'] = time.monotonic()
+                    record.setdefault('runtime_wait_diagnostics', []).append(diagnostic)
+                    print('\n  Waiting for mode-14 READY on ' + str(bridge.port))
+                    received = state.get('uart_rx_bytes')
+                    if received == 0:
+                        print('  UART RX: 0 bytes. An open ST-LINK port does not prove the MCU is running.')
+                        print('  Check target power/selector, target reset, disconnected debugger and UART routing.')
+                    elif received is None:
+                        print('  UART status is not available from the bridge yet; inspect its log.')
+                    else:
+                        print('  UART RX: ' + str(received) + ' bytes; valid frames: ' +
+                              str(state.get('uart_rx_frames')) + '; framing errors: ' +
+                              str(state.get('uart_framing_errors')))
+                        print('  Bytes arrived but no mode-14 READY was accepted. Check baud and flashed firmware.')
+                    print('  Meter acquisition has not started. Ctrl+C stops this attempt and preserves its logs.')
+                if nonce and not selection_sent:
+                    if not state.get('runtime_capabilities', 0) & (1 << (runtime_choice - 1)):
+                        raise ValueError('Selected TLS option is unavailable in the flashed runtime firmware')
+                    can_select = power_start.advance(bridge, state)
+                    power_capture = power_start.capture
+                    args.runtime_power_capture = power_capture
+                    record['gpio_sync'] = dict(power_start.info)
+                    if can_select:
+                        if time.monotonic() >= deadline:
+                            raise ValueError('Attempt expired during meter startup')
+                        if power_start.hardware:
+                            bridge.runtime_control.issue_selection(attempt_id, nonce, runtime_choice, deadline,
+                                                                   hardware_trigger=True)
+                        else:
+                            bridge.runtime_control.issue_selection(attempt_id, nonce, runtime_choice, deadline)
+                        record['runtime_ready_id'] = nonce
+                        record['runtime_choice'] = runtime_choice
+                        record['energy_gpio_enabled'] = power_start.hardware
+                        selection_sent = True
+                        print('  Sending TLS option ' + str(runtime_choice) + ' to ready board ' + nonce)
+                selected = state.get('runtime_selected')
+                if (selection_sent and selected and selected.get('attempt_id') == attempt_id and
+                        selected.get('ready_id') == record['runtime_ready_id'] and
+                        selected.get('choice') == runtime_choice and state.get('boot_id') and
+                        selected.get('hardware_trigger', False) == power_start.hardware and
+                        state.get('boot_monotonic') is not None and
+                        state['boot_monotonic'] >= selected['monotonic']):
+                    bridge.allow_one_session(attempt_id, state['boot_id'], deadline)
+                    record['confirmed_boot_id'] = state['boot_id']
+                    record['runtime_selection_ack'] = selected
+                    record['permission_issued_monotonic'] = time.monotonic()
+                    granted = True
+                    print('  TLS selection acknowledged; TCP/TIME permitted for boot ' + state['boot_id'])
+            if ready_at is not None and not granted and runtime_choice is None:
                 readable, _, _ = select.select([sys.stdin], [], [], 0.1)
                 if readable:
                     answer = sys.stdin.readline()
@@ -538,6 +643,12 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
         print('\n  Host error: ' + str(exc))
     finally:
         bridge.pause_sessions()
+        if power_capture is not None and power_capture.start_requested:
+            try:
+                record['power_capture'] = power_capture.stop()
+            except Exception as exc:
+                # Meter finalization must never prevent container/bridge cleanup.
+                record['power_capture_error'] = str(exc)
         if process is not None:
             if process.poll() is None:
                 try:

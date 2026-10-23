@@ -22,6 +22,8 @@ import time
 from session_control import SessionControl
 from evidence import Evidence, stamp
 from uart_frames import HELLO, TIME, ACK, DATA, REPORT, Decoder, encode, parse_report
+from runtime_control import (READY, SELECT, SELECT_ACK, VERSION, RuntimeControl,
+                             SYNC_PROBE, SYNC_PROBE_ACK, SYNC_CAPABILITY)
 
 
 def event(name, **fields):
@@ -38,6 +40,11 @@ def run_port(args, serial, evidence):
     ser.dtr = ser.rts = False
     ser.port = args.port
     control = SessionControl(args.session_gate) if args.session_gate else None
+    runtime_path = getattr(args, 'runtime_control', None)
+    runtime = RuntimeControl(runtime_path) if runtime_path else None
+    runtime_nonce = selection = None
+    selection_confirmed = False
+    pending_probe = None
     tcp = None
     boot = session = time_packet = None
     attempt_id = None
@@ -49,6 +56,8 @@ def run_port(args, serial, evidence):
     uplink = downlink = 0
     ack_deadline = None
     observed_errors = 0
+    uart_rx_bytes = uart_rx_frames = 0
+    next_uart_status = time.monotonic()
 
     def context():
         return dict(attempt_id=attempt_id, boot_id=boot.hex() if boot else None,
@@ -100,10 +109,51 @@ def run_port(args, serial, evidence):
                 data = ser.read(min(max(ser.in_waiting, 1), 4096))
                 end = stamp()
                 evidence.data('uart_rx', data, begin, end, **context())
+                uart_rx_bytes += len(data)
                 for kind, payload in decoder.feed(data):
+                    uart_rx_frames += 1
                     evidence.record('frame_rx', kind=kind, payload_hex=payload.hex(),
                                     **end, **context())
-                    if kind == HELLO and len(payload) == 8:
+                    if kind == READY:
+                        if (runtime is None or len(payload) != 12 or payload[8] != VERSION or
+                                payload[11] not in (0, 1)):
+                            event('runtime_rejected', reason='Unexpected runtime READY', **context())
+                            continue
+                        if payload[:8] != runtime_nonce:
+                            close_tcp('runtime reset announcement')
+                            runtime_nonce, selection = payload[:8], None
+                            pending_probe = None
+                            selection_confirmed = False
+                            boot = session = time_packet = None
+                            attempt_id = ack_deadline = None
+                            uplink = downlink = 0
+                            state = 'WAIT_SELECTION'
+                            event('runtime_ready', ready_id=runtime_nonce.hex(),
+                                  capabilities=int.from_bytes(payload[9:11], 'big'),
+                                  energy_marker=bool(payload[11]))
+                    elif kind == SELECT_ACK:
+                        if (runtime is None or state != 'WAIT_SELECT_ACK' or selection is None or
+                                payload != (runtime_nonce + bytes((VERSION, selection['choice'])) +
+                                            (b'\x01' if selection.get('hardware_trigger') else b''))):
+                            event('runtime_rejected', reason='Unmatched selection ACK', **context())
+                            continue
+                        selection_confirmed = True
+                        state = 'WAIT_BOOT'
+                        event('runtime_selected', ready_id=runtime_nonce.hex(),
+                              choice=selection['choice'], attempt_id=selection['attempt_id'],
+                              hardware_trigger=selection.get('hardware_trigger', False))
+                    elif kind == SYNC_PROBE_ACK:
+                        if (pending_probe is None or state != 'WAIT_SELECTION' or
+                                payload != runtime_nonce + bytes((VERSION,))):
+                            event('runtime_rejected', reason='Unmatched synchronization probe ACK')
+                            continue
+                        event('runtime_probe_ack', ready_id=runtime_nonce.hex(),
+                              attempt_id=pending_probe['attempt_id'])
+                        pending_probe = None
+                    elif kind == HELLO and len(payload) == 8:
+                        if runtime is not None and not selection_confirmed:
+                            event('runtime_rejected', reason='TLS boot before selection ACK')
+                            continue
                         if payload != boot:
                             close_tcp('new STM32 boot')
                             boot, session = payload, secrets.token_bytes(8)
@@ -147,6 +197,26 @@ def run_port(args, serial, evidence):
                     observed_errors = decoder.errors
                     event('framing_errors', count=observed_errors, attempt_id=attempt_id)
                     evidence.record('framing_errors', count=observed_errors, **stamp(), **context())
+
+                if runtime is not None and time.monotonic() >= next_uart_status:
+                    next_uart_status = time.monotonic() + 2
+                    event('uart_status', port=args.port, rx_bytes=uart_rx_bytes,
+                          rx_frames=uart_rx_frames, framing_errors=observed_errors,
+                          runtime_state=state, **context())
+
+                if runtime is not None and state == 'WAIT_SELECTION':
+                    selection = runtime.take_selection(runtime_nonce.hex())
+                    if selection is not None:
+                        if selection.get('command') == 'sync_probe':
+                            pending_probe = selection
+                            send_frame(SYNC_PROBE, runtime_nonce + bytes((VERSION,)))
+                        else:
+                            pending_probe = None
+                            send_frame(SELECT, runtime_nonce + bytes((VERSION, selection['choice'])) +
+                                       (b'\x01' if selection.get('hardware_trigger') else b''))
+                            state = 'WAIT_SELECT_ACK'
+                            event('runtime_selection_sent', ready_id=runtime_nonce.hex(),
+                                  choice=selection['choice'], attempt_id=selection['attempt_id'])
 
                 if state == 'WAIT_SERVER' and time.monotonic() >= next_connect:
                     next_connect = time.monotonic() + 1
@@ -245,6 +315,8 @@ def main():
     ap.add_argument('--tcp-port', type=int, default=4443)
     ap.add_argument('--session-gate', type=Path,
                     help='attempt-bound control record managed by the menu')
+    ap.add_argument('--runtime-control', type=Path,
+                    help='optional reset-bound selection IPC for the measurement menu')
     ap.add_argument('--bootstrap-timeout', type=float, default=30)
     ap.add_argument('--list-ports', action='store_true')
     ap.add_argument('--evidence-dir', type=Path, required=False,

@@ -1,0 +1,198 @@
+{
+  "status": "Optional GPIO synchronization and automatic target-reset sources prepared; operator validation pending",
+  "firmware_mode": 14,
+  "selected_mode_preserved": 14,
+  "board": "NUCLEO-L4R5ZI-P",
+  "one_tls_attempt_per_reset": true,
+  "agent_started_project_commands_or_tests": false,
+  "agent_built_or_flashed": false,
+  "agent_started_serial_docker_meter": false,
+  "meter_backend": "STLINK-V3PWR API 1 ASCII current capture, operator validation pending",
+  "energy_gpio_enabled_default": true,
+  "measurement_window": [
+    "LAB_EV_TIME_READY",
+    "LAB_EV_CHECKS_END"
+  ],
+  "measurement_scope": "Trust preparation, key-share setup, TLS and UART/transport waits; excludes menu selection and application data",
+  "power_capture_association": "Default software whole acquisition; optional GPIO nominal origin with MCU cycle offsets; automatic software fallback before TLS",
+  "target_result": null,
+  "energy_result": null,
+  "original_files_backup": "backups/runtime-menu-20261023-before.json",
+  "source_sha256": {
+    "bin/stm32-measure": "477875be0b7cbb29b12849cb4015610a4e5e37ad6beae6fead605c7f9ebda6dc",
+    "host/reset_measurement_menu.py": "58162e74a9c512e3ea545898a18f1a916cbc4922e07b1a6250d4774f5f111c2e",
+    "host/runtime_control.py": "7b3fa877e577b02d26a00ff6ea7acd61daff770aa76fbcf57b1e7047ad74f864",
+    "host/measurement_capture.py": "1a7008f22533fefb4d1cadd8aa143f52dc19ad128b2ab66205bed25046d04008",
+    "host/test_runtime_measurement.py": "42496bb3175c3e2994571fb7432cab5d19b44c5ce9c898f59e4e39944c177067",
+    "host/scenario_menu.py": "a70a9539617405926e9e928092136a111a0e282d88ee490573fb5c101b78183d",
+    "host/uart_tcp_bridge.py": "02988826df9be341b5b8d2e059ff368eee192f3d3447bbad6cea6d28bdb801d9",
+    "firmware/wolfSSL_TLS13/Core/Src/main.c": "728e604e0acbeb8e0481ae93ffb05d0295c1ea1b18035319fa782292614772b1",
+    "firmware/wolfSSL_TLS13/tls13_lab/lab_runtime.h": "e4dc5b4216fd408565a6a582560d42cfe8f126b115f62a11d26597bb584f6f54",
+    "firmware/wolfSSL_TLS13/tls13_lab/lab_runtime.c": "6377f685308cb793b1d985107fec312a569baa694a5a5abc5a3961adbb0c7907",
+    "firmware/wolfSSL_TLS13/tls13_lab/lab_energy_config.h": "e7c1f317adf33246e972c0db717853d4899f9727c05779c3bde0a2c056094465",
+    "firmware/wolfSSL_TLS13/tls13_lab/lab_energy.h": "2d31ddbe252c6e37176a884af32a8215c27a04123bc56d8a530588e04d232ba4",
+    "firmware/wolfSSL_TLS13/tls13_lab/lab_energy.c": "f8c6dcf98a52563d4907d6dbe352dbc258f74e72b50aff5c34ffa31edea87957",
+    "firmware/wolfSSL_TLS13/tls13_lab/lab_trace.c": "9a79580d18c0ca362e354e9b23d62671b4716563bdca7b19825400614bc5e1fd",
+    "docs/reset-measurement-menu.md": "3fd125cfcde7aae07198b0228914d830aa5942a69aef026707d9f3644f269ce0",
+    "host/stlink_v3pwr.py": "5c7c4420ae9b87fd3eb42c376cf9566d4e8a74f9134ce60ea45caba3699270fa",
+    "host/test_stlink_v3pwr.py": "2dc715327c537414df580f0a130eb4914da98b6fcd97d380b2b9287f5c517827",
+    "README.md": "9bde1520150d6835798e6ab4dcec0d49670003cbef6058f02ab9d2dfedea6374",
+    "host/test_measurement_cleanup.py": "2df0bc18750379cbe5cefea19507ee5cef3222711ab219ea32078e9f419736a0",
+    "host/tls_pcap_analyzer.py": "bf67809038bf9ebef7927dfaf12434895b4bc96be796a1cd7edbdab52dbd43f5",
+    "host/test_tls_pcap_analyzer.py": "e0654adc2ed672bf433e131223dcf53b1dc383c381d3cc8d8cd0bf11f734be04",
+    "host/stlink_ports.py": "87a307d430eaa13d8e79315461def3c8c4145e8afab4efa78121539cbb7f37fd",
+    "host/test_stlink_ports.py": "f11f9da568c7023183fac4bb477967c06c1de7af6ca02798b8d1ef8fd84abf20",
+    "host/test_measurement_startup.py": "54d5b27ba973a95bc8af78983a37af7c476c6c2583f9f9b77e2025b4acb3effa",
+    "bin/stm32-analyze": "054173a1719a89166a7248f1d57cd98f5de5444d89466b0e65b8fca8d172ec21",
+    "host/acquisition_analysis.py": "cb7ff3f678bcdd40028cd9557acb5899e7a65ca32645bff18f5a73340f34d9e1",
+    "host/test_acquisition_analysis.py": "20963d209ec42bc33add07301bd097860117a85e2f13c7209511079e947745f2",
+    "docs/run-analysis.md": "9a3c3625dbfffc5a334ee8a7877cda75de58919723945e5f306784cfefe749be",
+    "docs/communication-evidence.md": "00c2e9afdf50570efcdf2d7d9d839c11b9156e1b8c7c7e01ccca40d120354ff2",
+    "host/gpio_sync.py": "31d6140cdec23860ddf146e39a7f603276527e16944b1ce03d5322792e4e0c91",
+    "host/phase_energy.py": "e76d93b7605369a15b8a83b12d07a58d9ed6b1dda57753f3dd1e0d7f1ab53a7b",
+    "host/uart_frames.py": "5b74c8c5606ef60a199e9f05210a4f33906e2d8d357aac448312fc0ecbe9292f",
+    "host/test_gpio_sync.py": "92f8b412c4376f831bce05d7c9d2144540df07fdbba71643bcc3dce7c4b333b9",
+    "host/test_phase_energy.py": "0701015b34fd97caa8a0bd01ddeb6fce214488f1af699ee7c7c35085b5ea0005",
+    "host/test_uart_report.py": "501953bb48395791ff4ef687c76b4645c945d19e9633184d6e4e9d864f54c409",
+    "firmware/wolfSSL_TLS13/tls13_lab/lab_trace.h": "3e87eaead097be6a5a8ba85f95c02ec6f6121b87fc73deee3a0b82ba1220442e",
+    "docs/optional-gpio-sync.md": "c529d5304b12715f6e54c5f50132c4f98497db1bd3b00286039cc3417d90913c",
+    "backups/gpio-sync-before.json": "e3076e410fc6a5c878bc969d78cc1f260787a36922a6ffee8d0d5da656a2672a",
+    "host/board_reset.py": "17b1215f383a6c5f9853dcef2443c1f80098b5574a872d0c864ecf9643d13309",
+    "host/test_board_reset.py": "2a5461012b919d215ba550e46740fa3d71f4fcb5d695eff5e9385eddca3674f1"
+  },
+  "meter_model_confirmed_by_operator": "STLINK-V3PWR",
+  "meter_default_sample_rate_hz": 10000,
+  "instrument_tls_alignment_confirmed": false,
+  "direct_capture_energy_result": null,
+  "direct_capture_voltage_kind": "Configured VOUT reference, not sampled voltage",
+  "protocol_reference": "https://www.st.com/resource/en/user_manual/um3291-getting-started-with-stlinkv3pwr-firmware-stmicroelectronics.pdf",
+  "no_meter_option": "--no-meter (--functional-only alias)",
+  "measurement_menu": [
+    {
+      "option": 1,
+      "label": "Classical X.509 / P-256",
+      "runtime_choice": 1
+    },
+    {
+      "option": 2,
+      "label": "Classical X.509 / SecP256r1MLKEM768",
+      "runtime_choice": 6
+    },
+    {
+      "option": 3,
+      "label": "MTC standalone / P-256",
+      "runtime_choice": 7
+    },
+    {
+      "option": 4,
+      "label": "MTC standalone / SecP256r1MLKEM768",
+      "runtime_choice": 8
+    },
+    {
+      "option": 5,
+      "label": "MTC landmark / P-256",
+      "runtime_choice": 9
+    },
+    {
+      "option": 6,
+      "label": "MTC landmark / SecP256r1MLKEM768",
+      "runtime_choice": 10
+    }
+  ],
+  "standalone_offline_prerequisite": "Previously verified on this board by operator; no repeated measurement-menu prompt",
+  "artifacts_cleanup": {
+    "menu_option": "c",
+    "confirmation": "CLEAN",
+    "scope": "Repository artifacts directory, excluding active scenario-menu.lock",
+    "executed_by_agent": false,
+    "symlink_policy": "Unlink links; do not traverse external targets"
+  },
+  "landmark_offline_prerequisite": "Previously verified on this board by operator; no repeated measurement-menu prompt",
+  "pcap_host_record_discovery": [
+    "artifacts/menu",
+    "artifacts/x509-network",
+    "artifacts/mtc-network",
+    "artifacts/measurement"
+  ],
+  "port_discovery": {
+    "platform": "macOS",
+    "method": "USB topology, followed by bounded whoami-only queries restricted to 0483:3757 when roles are unavailable",
+    "usb_vid": "0483",
+    "usb_pid": "3757",
+    "uart_interface": 1,
+    "power_interface": 4,
+    "operator_validation_pending": true,
+    "startup_before_tls_menu": true,
+    "missing_meter_choices": [
+      "retry",
+      "manual port selection",
+      "continue without meter",
+      "quit"
+    ],
+    "manual_meter_filter": "USB VID:PID 0483:3757 only",
+    "board_uart_selection": "Prefer one separate Nucleo ST-LINK UART; otherwise an identified V3PWR UART",
+    "hardware_queries_executed_by_agent": false
+  },
+  "meter_supply_preflight": "Read identity/API, VOUT state and existing reference; if OFF, show voltage and request operator confirmation for pwr vout on; verify ON before bridge/server",
+  "runtime_wait_diagnostics": "Bridge UART RX bytes/frames/errors; menu warns after 10 seconds without mode-14 READY",
+  "vout_activation": {
+    "voltage_changed": false,
+    "aux_switched": false,
+    "power_off_on_exit": "Only after explicit operator confirmation",
+    "live_execution_by_agent": false
+  },
+  "vout_power_off": {
+    "menu_option": "p",
+    "exit_prompt": "q: y = power off and verify, Enter = unchanged, b = back",
+    "command": "pwr vout off",
+    "verification": "Require subsequent pwr vout get OFF",
+    "aux_switched": false,
+    "voltage_changed": false,
+    "active_attempt_allowed": false,
+    "logs": "artifacts/power-control",
+    "hardware_tested_by_agent": false
+  },
+  "saved_run_analysis": {
+    "canonical_launcher": "bin/stm32-analyze",
+    "scope": "Whole acquisition energy plus optional estimated GPIO phase windows; default/no-meter evidence behavior retained",
+    "power_directory_override": "--power-dir",
+    "agent_executed_analysis_or_tests": false,
+    "new_launcher_executable_permission": "Operator chmod +x or invoke with python3; agent filesystem chmod denied",
+    "automatic_energy": true,
+    "missing_energy": "Report UNAVAILABLE, preserving TLS status and exit code"
+  },
+  "energy_gpio_default_meaning": "Compiled PF13 support; runtime trigger remains disabled by default",
+  "runtime_gpio_trigger_default": false,
+  "optional_gpio_backup": "backups/gpio-sync-before.json",
+  "physical_origin_event": "energy_sync (optional event 25, before TLS selection)",
+  "optional_gpio": {
+    "flag": "--sync-gpio",
+    "menu_option": "s",
+    "firmware_capability": "0x8000",
+    "gpio": "D7/PF13 CN10 pin 2 to TGI, common ground",
+    "probe_frames": [
+      9,
+      10
+    ],
+    "default_selection_bytes": 10,
+    "optional_selection_bytes": 11,
+    "hold_high_until": "Next reset after host acquisition stop/disarm",
+    "missing_cable_behavior": "Preserve probe, capture software in separate directory before TLS",
+    "phase_status": "ESTIMATED; trigger/sample offset, marker latency and clock drift uncalibrated",
+    "agent_executed_tests": false
+  },
+  "automatic_target_reset": {
+    "default_with_direct_meter": true,
+    "command": "targrst 100m",
+    "duration_s": 0.1,
+    "manual_override": "--manual-reset or menu r",
+    "without_meter": "Manual reset; no instrument command",
+    "ordering": "Server ready, one power cycle, fresh reset-specific READY, capture arm/start, GPIO probe if requested, TLS selection",
+    "fresh_ready_required": true,
+    "no_fresh_ready_after_s": 8,
+    "fallback": "Request manual reset; keep acquisition and TLS selection blocked",
+    "changes_firmware": false,
+    "agent_executed_reset_or_tests": false,
+    "reference": "https://www.st.com/resource/en/user_manual/um3291-getting-started-with-stlinkv3pwr-firmware-stmicroelectronics.pdf"
+  }
+}
