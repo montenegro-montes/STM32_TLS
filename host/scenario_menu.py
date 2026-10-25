@@ -480,10 +480,16 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
     power_start = PowerStart(power_capture, getattr(args, 'sync_gpio', False), attempt_id, deadline)
     board_reset = BoardReset(power_capture, automatic=(runtime_choice is not None and
                              getattr(args, 'auto_reset', False)))
-    title = ('campaign attempt; no board reset' if campaign_mode else
-             'runtime selection after reset' if runtime_choice is not None
-             else 'fresh server, explicit reset and permission')
-    section(f'ATTEMPT {index} - {title}')
+    if campaign_mode:
+        warmups = getattr(args, 'warmups', campaign.get('warmups', 0))
+        if index <= warmups:
+            section(f'WARMUP {index}/{warmups}')
+        else:
+            section(f'MEASURED {index - warmups}/{campaign.get("handshakes", getattr(args, "handshakes", "?"))}')
+    else:
+        title = ('runtime selection after reset' if runtime_choice is not None
+                 else 'fresh server, explicit reset and permission')
+        section(f'ATTEMPT {index} - {title}')
     field('Attempt ID', attempt_id)
     limit_scope = ('including firmware readiness and setup' if campaign_mode else
                    'including board reset and setup' if runtime_choice is not None else
