@@ -75,6 +75,10 @@ class AsciiSamples:
             raise ValueError('Instrument reported: ' + line)
         if self.ended:
             raise ValueError('Sample received after end')
+        # API-1 emits this notification after its calibration record marker.
+        # The RecID jump retains missing samples; the warning is not a sample.
+        if line == 'warning: An automatic calibration has been done':
+            return False
         current = engineering_value(line)
         self.writer.writerow((self.next_id, format(self.next_id / self.rate, '.12g'),
                               format(current, '.12g'), self.voltage))

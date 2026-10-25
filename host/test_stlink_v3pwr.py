@@ -11,6 +11,29 @@ from stlink_v3pwr import AsciiSamples, STLinkCapture, clean_line, engineering_va
 
 
 class InstrumentProtocolTests(unittest.TestCase):
+
+    def test_automatic_calibration_warning_preserves_gap_and_continues(self):
+        output = io.StringIO()
+        decoder = AsciiSamples(20000, 3.3, csv.writer(output))
+        for line in ('1780-05', 'RecID: 19467 after Calib', '1788-05',
+                     '', 'warning: An automatic calibration has been done',
+                     '', 'stlp > 1784-05', 'end', 'summary beg', 'summary end'):
+            decoder.feed(clean_line((line + '\r\n').encode()))
+        rows = list(csv.reader(io.StringIO(output.getvalue())))
+        self.assertEqual([int(row[0]) for row in rows], [0, 19467, 19468])
+        self.assertEqual(decoder.count, 3)
+        self.assertEqual(decoder.missing, 19466)
+        self.assertEqual(decoder.next_id, 19469)
+        self.assertTrue(decoder.ended)
+        self.assertTrue(decoder.summary_done)
+
+    def test_unknown_warning_and_instrument_error_still_fail(self):
+        for line in ('warning: unexpected instrument condition', 'error calibration failed'):
+            decoder = AsciiSamples(20000, 3.3, csv.writer(io.StringIO()))
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                decoder.feed(line)
+
+
     def test_reset_is_idle_only_and_never_arms_capture(self):
         capture = STLinkCapture(Path('/unused'), '/dev/cu.fake')
         capture.prepared = True
