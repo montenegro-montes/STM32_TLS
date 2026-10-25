@@ -226,6 +226,11 @@ def target_trace_intervals(record):
         'cleanup_inclusive': ('application_end', 'run_end'),
     }
     intervals = {}
+    from phase_energy import PHASES
+    for name in ('negotiated_parameters_and_authentication_checks','application_send_1000',
+                 'application_receive_1000','tls_close_inclusive','local_release_inclusive',
+                 'handshake_return_to_uart_tx_complete'):
+        pairs[name] = PHASES[name]
     hz = report.get('core_clock_hz')
     cycles_available = (report.get('cycle_counter_enabled') is True and
                         report.get('overflow') is False and isinstance(hz, int) and hz > 0)
@@ -244,6 +249,7 @@ def target_trace_intervals(record):
                            'target_cycle_elapsed_ns': cycle_ns}
     return {'trace_complete': record.get('target_trace_complete') is True,
             'intervals': intervals,
+            'detailed_metrics': record.get('client_metrics'),
             'boundary': 'STM32 UART self-reported inclusive phase markers; nested intervals must not be added'}
 
 
@@ -280,10 +286,10 @@ def certificate_metadata(der):
             'san_dns': dns_names}
 
 
-def lab_ca_trust(der, manifest):
+def lab_ca_trust(der, manifest, intermediates=()):
     """Verify the leaf against the pinned laboratory CA, ignoring time/name."""
     openssl = shutil.which('openssl')
-    ca = ROOT / 'host/certs/ca.pem'
+    ca = Path(manifest.get('_ca_path', ROOT / 'host/certs/ca.pem'))
     if not openssl or not ca.is_file() or not der:
         return {'status': 'unavailable', 'reason': 'OpenSSL, CA or leaf unavailable'}
     ca_der = subprocess.run([openssl, 'x509', '-in', str(ca), '-outform', 'DER'],
@@ -294,8 +300,14 @@ def lab_ca_trust(der, manifest):
     with tempfile.TemporaryDirectory(prefix='stm32-cert-') as directory:
         leaf = Path(directory) / 'leaf.pem'
         leaf.write_bytes(pem)
+        extra=[]
+        if intermediates:
+            chain=Path(directory)/'intermediates.pem'
+            chain.write_bytes(b''.join(b'-----BEGIN CERTIFICATE-----\n'+base64.encodebytes(cert)+
+                                       b'-----END CERTIFICATE-----\n' for cert in intermediates))
+            extra=['-untrusted',str(chain)]
         checked = subprocess.run([openssl, 'verify', '-CAfile', str(ca),
-                                  '-no_check_time', '-purpose', 'sslserver', str(leaf)],
+                                  '-no-CApath', '-no_check_time', '-purpose', 'sslserver',*extra,str(leaf)],
                                  capture_output=True, timeout=20)
     return {'status': 'trusted_by_lab_ca' if checked.returncode == 0 else 'not_trusted_by_lab_ca',
             'boundary': 'OpenSSL chain/signature/path check with time and hostname omitted'}
@@ -398,25 +410,51 @@ def analyze_rows(rows, randoms, case, group, scenario, manifest, record):
         pass
     check('Pinned server certificate DER', expected_hash in hashes,
           'observed SHA-256: ' + ','.join(hashes) if hashes else 'certificate unavailable')
+    if case=='x509' and manifest.get('x509_depth'):
+        expected_wire=list(manifest['cases'][scenario].get('wire_certificate_sha256',[expected_hash]))
+        omitted=manifest.get('_omit_intermediate')
+        if omitted is not None:del expected_wire[omitted]
+        check('Pinned X.509 wire chain order, count and root exclusion',hashes==expected_wire and
+              manifest['trusted_ca_sha256'] not in hashes,'D='+str(manifest['x509_depth'])+'; sent='+str(len(hashes)))
     alerts = [{'direction': r['direction'], 'description': int(a, 0)}
               for r in selected for a in r['tls.alert_message.desc'].split(',') if a]
     fatal = [a for a in alerts if a['description'] != 0]
     if scenario == 'valid':
         check('No TLS error alert', not fatal, str(fatal))
     positive = scenario == 'valid'
+    requested_signature = option((record or {}).get('command',[]), '--signature')
+    if positive and requested_signature:
+        from signature_profiles import profile
+        expected_scheme = profile(requested_signature).tls_codepoint
+        schemes = [value for row in selected if row['direction']=='server' and
+                   '15' in row['tls.handshake.type'].split(',')
+                   for value in row['tls.handshake.sig_hash_alg'].split(',') if value]
+        try:
+            matches = len(schemes)==1 and int(schemes[0],0)==expected_scheme
+        except ValueError:
+            matches = False
+        check('Requested authentication signature scheme',matches,
+              requested_signature+'; expected '+hex(expected_scheme)+'; observed '+str(schemes))
     finished = '20' in client_types
     check('Client Finished' if positive else 'Client rejects before Finished',
           finished if positive else not finished, str(finished))
     app = [(r['direction'], bytes.fromhex(r['data.data'].replace(':', '')))
            for r in selected if r['data.data']]
     if positive:
-        expected_request, expected_response = ((b'STM32 TLS13 PING\n', b'MAC TLS13 PONG\n')
+        from application_payload import REQUEST, RESPONSE
+        legacy_request, legacy_response = ((b'STM32 TLS13 PING\n', b'MAC TLS13 PONG\n')
                                                if case == 'x509' and group == 'P-256'
                                                else (b'PING\n', b'GNIP\n'))
+        # TLS records may split the payload; compare complete ordered streams.
+        client_data = b''.join(data for direction, data in app if direction == 'client')
+        server_data = b''.join(data for direction, data in app if direction == 'server')
+        modern = client_data == REQUEST
+        expected_request, expected_response = ((REQUEST, RESPONSE) if modern else
+                                               (legacy_request, legacy_response))
         check('Application request/response',
-              ('client', expected_request) in app and ('server', expected_response) in app,
-              'expected client/server payloads observed: ' +
-              str((('client', expected_request) in app, ('server', expected_response) in app)))
+              client_data == expected_request and server_data == expected_response,
+              ('reverse-line-1000-v1' if modern else 'legacy') +
+              '; observed client/server bytes: ' + str((len(client_data), len(server_data))))
         check('Orderly close_notify',
               {a['direction'] for a in alerts if a['description'] == 0} == {'client', 'server'},
               str(alerts))
@@ -467,10 +505,13 @@ def analyze_rows(rows, randoms, case, group, scenario, manifest, record):
             'scope': 'host loopback TCP after UART bridge; no physical UART or energy capture'}
 
 
-def main(argv=None):
+def main(argv=None, *, return_result=False):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('pcap', type=Path)
-    parser.add_argument('keylog', type=Path)
+    parser.add_argument('pcap', type=Path, nargs='?')
+    parser.add_argument('keylog', type=Path, nargs='?')
+    parser.add_argument('--campaign-dir', type=Path, help='analyze all campaign PCAPs below this folder')
+    parser.add_argument('--csv', '--csv-base', dest='csv', type=Path,
+                        help='base path for separate captures and statistics CSV files')
     parser.add_argument('--case', choices=('x509', 'mtc-standalone', 'mtc-landmark'))
     parser.add_argument('--group', choices=tuple(GROUPS))
     parser.add_argument('--scenario', choices=tuple(CASES))
@@ -481,11 +522,22 @@ def main(argv=None):
     parser.add_argument('--power-dir', type=Path,
                         help='relocated directory containing capture.json and matching power files')
     args = parser.parse_args(argv)
+    if args.campaign_dir:
+        if (args.pcap or args.keylog or not args.csv or args.json or args.record or
+                args.power_dir or args.case or args.group or args.scenario):
+            parser.error('--campaign-dir requires --csv BASE and cannot be combined with PCAP, keylog, --json, --record, --power-dir, --case, --group or --scenario')
+        from campaign_analysis import analyze_campaign_folder
+        return analyze_campaign_folder(args.campaign_dir, args.csv, main, args.fixtures)
+    if not args.pcap or not args.keylog or args.csv:
+        parser.error('provide PCAP KEYLOG, or --campaign-dir FOLDER --csv BASE')
     try:
         if not args.pcap.is_file() or not args.keylog.is_file():
             raise ValueError('PCAP and TLS key log must exist')
         record_path = resolve_record_path(args.pcap, args.record)
         record = json.loads(record_path.read_text()) if record_path else None
+        from analysis_operations import read_details, operation_report, phase_reports, print_operations, print_phase_report
+        if record:
+            record=dict(record,client_metrics=read_details(record))
         command = record.get('command', []) if record else []
         case = args.case or option(command, '--case')
         group = args.group or option(command, '--group')
@@ -494,14 +546,36 @@ def main(argv=None):
             raise ValueError('Specify --case, --group and --scenario or supply a matching host record')
         if case != 'x509' and scenario != 'valid':
             raise ValueError('MTC negative scenarios are not installed')
-        fixtures = args.fixtures or mounted_fixtures(command)
+        from signature_fixtures import recorded_fixture_folder
+        saved_fixtures=recorded_fixture_folder(record,case)
+        fixtures = args.fixtures or saved_fixtures or mounted_fixtures(command)
+        signature_manifest = None
+        if ('--generated-credentials' in command or
+                option(command, '--signature') not in (None, 'P-256/SHA-256')):
+            from signature_fixtures import analysis_fixture
+            signature_manifest = analysis_fixture(record, fixtures, case)
         if case == 'x509':
             if not fixtures:
                 raise ValueError('X.509 fixture suite required via --fixtures or host record')
             manifest = json.loads((fixtures / 'verification_certs/manifest.json').read_text())
+            declared_depth=(record or {}).get('signature_preparation',{}).get('x509_depth')
+            if declared_depth is not None:manifest['x509_depth']=declared_depth
+            manifest['_omit_intermediate']=int(option(command,'--x509-omit-intermediate')) if option(command,'--x509-omit-intermediate') else None
+            if signature_manifest:
+                manifest['_ca_path'] = str(fixtures / 'verification_certs/root-ca.pem')
         else:
             directory = 'mtc_network' if case == 'mtc-standalone' else 'mtc_network_landmark'
             manifest = json.loads((ROOT / 'host' / directory / 'manifest.json').read_text())
+            if signature_manifest:
+                import ssl
+                server_der = ssl.PEM_cert_to_DER_cert((fixtures/'server.pem').read_text())
+                manifest = dict(signature_manifest,
+                    expected_dns='server.mtc.example.com',
+                    server_certificate_sha256_der=hashlib.sha256(server_der).hexdigest(),
+                    server_credential_id=signature_manifest['mtc_ids'][case],
+                    authority_pin_sha256=signature_manifest['files']['authority.mca2'],
+                    root_pin_sha256=signature_manifest['files']['root.der'],
+                    mts1_sha256=signature_manifest['files']['trusted-subtrees.mts1'])
         randoms, labels = keylog_randoms(args.keylog)
         rows = extract(args.pcap, args.keylog)
         result = analyze_rows(rows, randoms, case, group, scenario, manifest, record)
@@ -519,9 +593,10 @@ def main(argv=None):
                 if verdict and case != 'x509' else None,
         }
         if case == 'x509':
-            trust = lab_ca_trust(leaf_der, manifest)
+            trust = lab_ca_trust(leaf_der, manifest,
+                                 [bytes.fromhex(e.replace(':','')) for e in entries[1:]])
             result['certificate']['lab_ca_trust'] = trust
-            expected_trust = 'not_trusted_by_lab_ca' if scenario == 'wrong-ca' else 'trusted_by_lab_ca'
+            expected_trust = 'not_trusted_by_lab_ca' if scenario == 'wrong-ca' or manifest.get('_omit_intermediate') else 'trusted_by_lab_ca'
             result['checks'].append({'name': 'Issuer trust matches X.509 scenario',
                                      'status': 'PASS' if trust['status'] == expected_trust else 'FAIL',
                                      'detail': trust['status'] + '; time and hostname checked by STM32'})
@@ -547,15 +622,32 @@ def main(argv=None):
                                      'detail': actual_hash})
         result.update(pcap=str(args.pcap), keylog=str(args.keylog),
                       case=case, group=group, scenario=scenario,
+                      signature_profile=option(command,'--signature'),
+                      x509_depth=int(option(command,'--x509-depth')) if case=='x509' and option(command,'--x509-depth') else None,
                       keylog_labels=sorted(labels),
                       keylog_random_count=len(randoms))
         failed = any(c['status'] == 'FAIL' for c in result['checks'])
         result['status'] = 'FAIL' if failed else 'PASS' if record else 'PARTIAL'
         result['tls_status'] = result['status']
+        result['operations']=operation_report((record or {}).get('client_metrics') or
+                                             dict(status='NOT_INSTRUMENTED',spans=[]))
+        if return_result:
+            return result
         result['power'] = analyze_acquisition(record, record_path, args.pcap, args.power_dir)
+        campaign=None
+        if record and record.get('campaign_id'):
+            try:
+                campaign=json.loads((record_path.parent/'campaign.json').read_text())
+                if campaign.get('campaign',{}).get('campaign_id')!=record['campaign_id']:
+                    campaign=None
+            except (OSError,ValueError):pass
+        energies=phase_reports({record['attempt_id']:record},result['power'],campaign,record_path.parent) if record else {}
+        result['operations']=operation_report((record or {}).get('client_metrics') or
+            dict(status='NOT_INSTRUMENTED',spans=[]),energies.get((record or {}).get('attempt_id')))
         if args.json:
             args.json.parent.mkdir(parents=True, exist_ok=True)
-            args.json.write_text(json.dumps(result, indent=2) + '\n')
+            with args.json.open('x') as output:
+                output.write(json.dumps(result, indent=2) + '\n')
         print(f"{result['status']}  {case} / {group} / {scenario}  TCP stream {result['tcp_stream']}")
         for item in result['checks']:
             print(f"  {item['status']:<4} {item['name']}: {item['detail']}")
@@ -619,6 +711,8 @@ def main(argv=None):
         if result['target_timing']:
             print('  STM32 TRACE (self-reported, inclusive; nested phases do not sum)')
             for name, value in result['target_timing']['intervals'].items():
+                if name=='post_connect_checks' and 'negotiated_parameters_and_authentication_checks' in result['target_timing']['intervals']:
+                    continue  # Legacy JSON alias, displayed once.
                 cycles = value['target_cycle_elapsed_ns']
                 precise = ('; cycle estimate ' + f'{Decimal(cycles) / Decimal(1_000_000):.3f}' + ' ms'
                            if cycles is not None else '')
@@ -631,9 +725,14 @@ def main(argv=None):
         if not record:
             print('  No matching host record: STM32 verdict and capture completeness unconfirmed.')
         print('  TLS evidence status: ' + result['tls_status'])
-        print_acquisition(result['power'])
+        if result['power'].get('association_scope') != 'campaign':
+            print_acquisition(result['power'],include_phases=False)
+        print_phase_report(result['operations']['phase_energy'])
+        print_operations(result['operations'])
         return 1 if failed else 0
     except (OSError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
+        if return_result:
+            raise
         parser.exit(2, 'Analysis unavailable: ' + str(exc) + '\n')
 
 

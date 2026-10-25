@@ -10,6 +10,64 @@ from acquisition_analysis import analyze_acquisition, file_identity, integrate_c
 
 
 class AcquisitionTests(unittest.TestCase):
+    def campaign_fixture(self, root):
+        pcap, directory, record, record_path = self.fixture(root)
+        cid = 'ab'*8
+        captured = record.pop('power_capture')
+        captured['campaign_id'] = cid
+        (directory/'capture.json').write_text(json.dumps(captured))
+        record.update(campaign_id=cid, campaign_index=1, campaign_phase='measured')
+        campaign = dict(kind='tls-campaign', campaign=dict(campaign_id=cid),
+                        attempts=[dict(attempt_id=record['attempt_id'], index=1, phase='measured')],
+                        power=dict(mode='automatic', status='complete', capture=captured))
+        (root/'campaign.json').write_text(json.dumps(campaign))
+        record_path.write_text(json.dumps(record))
+        return pcap, directory, record, record_path, campaign
+
+    def test_campaign_current_is_discovered_without_assigning_it_to_the_handshake(self):
+        with tempfile.TemporaryDirectory() as temp:
+            pcap, directory, record, record_path, campaign = self.campaign_fixture(Path(temp))
+            result = analyze_acquisition(record, record_path, pcap)
+            self.assertEqual(result['status'], 'AVAILABLE')
+            self.assertEqual(result['association_scope'], 'campaign')
+            self.assertAlmostEqual(result['acquisition_energy_j'], 0.008)
+            self.assertIsNone(result['tls_energy_j'])
+            self.assertFalse(result['tls_window_aligned'])
+            self.assertTrue(result['warmups_included'])
+            self.assertEqual(result['detailed']['status'], 'UNAVAILABLE')
+            self.assertNotIn('power_capture', record)  # Input host evidence is unchanged.
+
+    def test_campaign_mismatches_incomplete_capture_and_ambiguous_membership_fail_closed(self):
+        for failure in ('identity', 'membership', 'duplicate', 'index', 'phase', 'incomplete', 'capture_identity'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                pcap, directory, record, record_path, campaign = self.campaign_fixture(root)
+                if failure == 'identity': campaign['campaign']['campaign_id'] = 'cd'*8
+                if failure == 'membership': campaign['attempts'] = []
+                if failure == 'duplicate': campaign['attempts'] *= 2
+                if failure == 'index': record['campaign_index'] = 2
+                if failure == 'phase': record['campaign_phase'] = 'warmup'
+                if failure == 'incomplete': campaign['power']['status'] = 'incomplete'
+                if failure == 'capture_identity': campaign['power']['capture']['campaign_id'] = 'ef'*8
+                (root/'campaign.json').write_text(json.dumps(campaign))
+                result = analyze_acquisition(record, record_path, pcap)
+                self.assertEqual(result['status'], 'UNAVAILABLE')
+                self.assertIsNone(result['acquisition_energy_j'])
+
+    def test_campaign_lookup_preserves_pcap_and_current_file_hash_checks(self):
+        for target in ('pcap', 'csv', 'metadata'):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temp:
+                pcap, directory, record, record_path, campaign = self.campaign_fixture(Path(temp))
+                if target == 'pcap': pcap.write_bytes(b'changed pcap')
+                if target == 'csv': (directory/'current.csv').write_text('changed samples')
+                if target == 'metadata':
+                    capture = json.loads((directory/'capture.json').read_text())
+                    capture['campaign_id'] = 'ef'*8
+                    (directory/'capture.json').write_text(json.dumps(capture))
+                result = analyze_acquisition(record, record_path, pcap)
+                self.assertEqual(result['status'], 'UNAVAILABLE')
+                self.assertIsNone(result['acquisition_energy_j'])
+
     def test_software_fallback_storage_is_located_from_the_host_record(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyze saved STM32 TLS, PCAP, trace and available whole-acquisition energy."""
+"""Analyze saved TLS/PCAP, STM32 operation spans, bytes and available sampled energy."""
 from pathlib import Path
 import sys
 

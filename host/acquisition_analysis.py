@@ -91,6 +91,44 @@ def integrate_current_csv(path, rate, voltage, expected_samples):
                 mean_current_method='Time-weighted trapezoidal mean; separate arithmetic sample mean retained')
 
 
+def analyze_campaign_acquisition(record, record_path, pcap, power_dir=None):
+    """Locate the parent campaign without assigning its energy to one attempt."""
+    campaign_id = record.get('campaign_id')
+    if not isinstance(campaign_id, str) or not re.fullmatch(r'[0-9a-f]{16}', campaign_id):
+        raise ValueError('Invalid campaign identity in host attempt')
+    if (type(record.get('campaign_index')) is not int or record['campaign_index'] < 0 or
+            record.get('campaign_phase') not in ('warmup', 'measured')):
+        raise ValueError('Missing campaign attempt index or phase')
+    campaign_path = Path(record_path).parent / 'campaign.json'
+    campaign = json.loads(campaign_path.read_text())
+    if (campaign.get('kind') != 'tls-campaign' or
+            campaign.get('campaign', {}).get('campaign_id') != campaign_id):
+        raise ValueError('Parent campaign identity differs from host attempt')
+    matches = [r for r in campaign.get('attempts', []) if r.get('attempt_id') == record['attempt_id']]
+    if (len(matches) != 1 or matches[0].get('index') != record.get('campaign_index') or
+            matches[0].get('phase') != record.get('campaign_phase')):
+        raise ValueError('Host attempt is not uniquely associated with the parent campaign')
+    power = campaign.get('power', {})
+    if power.get('mode') != 'automatic' or power.get('status') != 'complete':
+        raise ValueError('Campaign current capture is not complete: '+str(power.get('status', 'missing')))
+    captured = power.get('capture')
+    if not isinstance(captured, dict) or captured.get('campaign_id') != campaign_id:
+        raise ValueError('Power capture does not identify the parent campaign')
+    # Reuse all existing PCAP, capture metadata and raw-file hash checks. This
+    # copy is only an input adapter; the output explicitly retains campaign scope.
+    adapted = dict(record, power_capture=captured)
+    output = analyze_acquisition(adapted, record_path, pcap, power_dir)
+    output.update(association_scope='campaign', campaign_id=campaign_id,
+                  campaign_record=str(campaign_path), warmups_included=True,
+                  scope='Whole campaign acquisition including warmups, pauses, setup and cleanup; not energy of the selected handshake')
+    if not captured.get('campaign_anchor'):
+        output.update(tls_energy_j=None, tls_window_aligned=False, tls_alignment_status='unavailable',
+                      detailed=dict(status='UNAVAILABLE', reason='Campaign current samples lack synchronized per-handshake boundaries'))
+    if output['status'] == 'AVAILABLE':
+        output['association'] = 'Host attempt PCAP hash and campaign membership verified; campaign pins current-capture metadata and raw-file hashes'
+    return output
+
+
 def analyze_acquisition(record, record_path, pcap, power_dir=None):
     """Require exact host-attempt association and preserved sample-file identities."""
     output = dict(status='UNAVAILABLE', scope=SCOPE, acquisition_energy_j=None,
@@ -108,6 +146,8 @@ def analyze_acquisition(record, record_path, pcap, power_dir=None):
             raise ValueError('PCAP SHA-256 differs from the host attempt')
         recorded = record.get('power_capture')
         if not isinstance(recorded, dict):
+            if record.get('campaign_id'):
+                return analyze_campaign_acquisition(record, record_path, pcap, power_dir)
             raise ValueError('No direct-instrument power capture was recorded for this attempt')
         storage = recorded.get('storage_directory', 'power')
         if not isinstance(storage, str) or Path(storage).name != storage or storage in ('.', '..'):
@@ -117,6 +157,8 @@ def analyze_acquisition(record, record_path, pcap, power_dir=None):
                       attempt_id=record['attempt_id'])
         metadata_path = directory / 'capture.json'
         metadata = json.loads(metadata_path.read_text())
+        if recorded.get('campaign_id') is not None and metadata.get('campaign_id') != recorded['campaign_id']:
+            raise ValueError('Power metadata campaign identity differs from the host campaign')
         fields = ('backend', 'sample_rate_hz', 'voltage_reference_v', 'samples',
                   'missing_samples', 'complete', 'end_received', 'error', 'files',
                   'acquisition_started', 'start_command_monotonic_ns', 'stop_command_monotonic_ns')
@@ -124,7 +166,7 @@ def analyze_acquisition(record, record_path, pcap, power_dir=None):
                for key in fields):
             raise ValueError('Power metadata differs from the host-attempt record')
         for key in ('trigger_mode', 'storage_directory', 'synchronization', 'armed_ack_received_monotonic_ns',
-                    'first_sample_received_monotonic_ns'):
+                    'first_sample_received_monotonic_ns', 'campaign_anchor'):
             if metadata.get(key) != recorded.get(key):
                 raise ValueError('Synchronization metadata differs from host record: ' + key)
         if metadata['backend'] != 'stlink-v3pwr-api1-ascii':
@@ -151,6 +193,7 @@ def analyze_acquisition(record, record_path, pcap, power_dir=None):
         if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
             raise ValueError('Current sample file changed during analysis')
         output.update(metrics, status='AVAILABLE', files=identities,
+                      capture_metadata=metadata,
                       metadata=str(metadata_path), missing_samples=0,
                       association='Host attempt pins PCAP and power-file hashes; no physical TLS time alignment')
         output['trigger_mode'] = metadata.get('trigger_mode', 'software')
@@ -164,13 +207,21 @@ def analyze_acquisition(record, record_path, pcap, power_dir=None):
                           association='Host-pinned files plus an estimated physical GPIO origin; clocks/latency uncalibrated')
     except (OSError, ValueError, TypeError, KeyError, AttributeError, InvalidOperation,
             OverflowError, csv.Error) as exc:
+        if record and record.get('campaign_id'):
+            output.update(association_scope='campaign',campaign_id=record['campaign_id'],
+                          scope='Whole campaign acquisition; not the selected handshake',warmups_included=True)
         output['reason'] = str(exc)
     return output
 
 
-def print_acquisition(result):
+def print_acquisition(result, include_phases=True):
     trigger = result.get('trigger_mode', 'software').upper()
-    print('  POWER - WHOLE ' + trigger + '-TRIGGERED ACQUISITION')
+    if result.get('association_scope') == 'campaign':
+        print('  POWER - WHOLE CAMPAIGN ACQUISITION (shared across attempts)')
+        print('    Campaign: '+result['campaign_id'])
+        print('    Includes warmups, pauses and setup; not the energy of this handshake.')
+    else:
+        print('  POWER - WHOLE ' + trigger + '-TRIGGERED ACQUISITION')
     if result['status'] != 'AVAILABLE':
         print('    UNAVAILABLE: ' + result.get('reason', 'No power result'))
     else:
@@ -185,6 +236,8 @@ def print_acquisition(result):
             print(f"    {label:<29} {result[name] * scale:.6g} {unit}")
         print('    Trapezoidal integration from first to last sample; no edge extrapolation or baseline subtraction.')
         print('    Voltage is the configured reference; instrument accuracy/calibration is not verified here.')
+    if not include_phases:
+        return
     detailed = result.get('detailed') or {}
     if detailed.get('status') == 'ESTIMATED':
         print('  ESTIMATED PHASE ENERGY - GPIO ORIGIN; inclusive/nested phases do not sum')

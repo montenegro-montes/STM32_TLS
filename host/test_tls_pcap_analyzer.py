@@ -83,6 +83,32 @@ class AnalyzerTest(unittest.TestCase):
             analyze_rows(self.rows, {'ff' * 32}, 'x509', 'P-256',
                          'valid', self.manifest, None)
 
+    def test_1000_byte_application_split_across_records(self):
+        from application_payload import REQUEST, RESPONSE
+        rows = self.rows[:3] + [
+            row(4, 'client', app=REQUEST[:317].hex()),
+            row(5, 'client', app=REQUEST[317:].hex()),
+            row(6, 'server', app=RESPONSE[:512].hex()),
+            row(7, 'server', app=RESPONSE[512:].hex()),
+        ] + self.rows[-2:]
+        result = analyze_rows(rows, {self.random}, 'x509', 'P-256',
+                              'valid', self.manifest, None)
+        check = next(c for c in result['checks'] if c['name'] == 'Application request/response')
+        self.assertEqual(check['status'], 'PASS')
+        rows[6] = row(7, 'server', app=RESPONSE[512:-1].hex())
+        result = analyze_rows(rows, {self.random}, 'x509', 'P-256',
+                              'valid', self.manifest, None)
+        check = next(c for c in result['checks'] if c['name'] == 'Application request/response')
+        self.assertEqual(check['status'], 'FAIL')
+
+    def test_requested_signature_must_match_certificate_verify(self):
+        record=dict(command=['--signature','ML-DSA-44'])
+        for observed,expected in [('0x0904','PASS'),('0x0403','FAIL'),('','FAIL')]:
+            self.rows[1]['tls.handshake.sig_hash_alg']=observed
+            result=analyze_rows(self.rows,{self.random},'x509','P-256','valid',self.manifest,record)
+            check=next(c for c in result['checks'] if c['name']=='Requested authentication signature scheme')
+            self.assertEqual(check['status'],expected)
+
     def test_missing_finished_and_wrong_certificate_fail(self):
         rows = [r for r in self.rows if r['frame.number'] != '3']
         rows[1] = dict(rows[1], **{'tls.handshake.certificate': b'wrong'.hex()})
