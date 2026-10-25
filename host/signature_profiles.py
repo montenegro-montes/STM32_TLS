@@ -27,7 +27,7 @@ PROFILES = [
 for family in ('SHA2', 'SHAKE'):
     for variant in ('128s','128f','192s','192f','256s','256f'):
         PROFILES.append(SignatureProfile(len(PROFILES), f'SLH-DSA-{family}-{variant}',
-                       f'SLH-DSA-{family}-{variant}', f'slhdsa_{family.lower()}_{variant}'))
+                       f'SLH-DSA-{family}-{variant}', f'slhdsa{family.lower()}{variant}'))
 
 
 def profile(value):
