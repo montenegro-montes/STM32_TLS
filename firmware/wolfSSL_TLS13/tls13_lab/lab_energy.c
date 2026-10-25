@@ -3,6 +3,7 @@
 #include "lab_energy.h"
 #include "lab_energy_config.h"
 static uint8_t trigger_selected;
+static uint8_t gpio_initialized;
 
 void lab_energy_select_trigger(uint8_t enabled)
 {
@@ -12,14 +13,30 @@ void lab_energy_select_trigger(uint8_t enabled)
 void lab_energy_init(void)
 {
 #if LAB_ENERGY_GPIO_ENABLED
+    if (gpio_initialized) return;
     GPIO_InitTypeDef config = {0};
     LAB_ENERGY_GPIO_CLOCK_ENABLE();
+    /* Refuse to overwrite another peripheral's configured PF13 mode. The .ioc
+     * and MSP sources also have to remain free of this pin (checked offline). */
+    if ((LAB_ENERGY_GPIO_PORT->MODER & (3u << (13u * 2u))) != (3u << (13u * 2u))) return;
     HAL_GPIO_WritePin(LAB_ENERGY_GPIO_PORT, LAB_ENERGY_GPIO_PIN, GPIO_PIN_RESET);
     config.Pin = LAB_ENERGY_GPIO_PIN;
     config.Mode = GPIO_MODE_OUTPUT_PP;
     config.Pull = GPIO_NOPULL;
     config.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(LAB_ENERGY_GPIO_PORT, &config);
+    gpio_initialized = 1u;
+#endif
+}
+
+void lab_energy_handshake_level(uint8_t high)
+{
+#if LAB_ENERGY_GPIO_ENABLED
+    if (gpio_initialized)
+        HAL_GPIO_WritePin(LAB_ENERGY_GPIO_PORT, LAB_ENERGY_GPIO_PIN,
+                          high ? GPIO_PIN_SET : GPIO_PIN_RESET);
+#else
+    (void)high;
 #endif
 }
 
@@ -37,5 +54,5 @@ void lab_energy_event(uint8_t event)
 
 uint8_t lab_energy_marker_enabled(void)
 {
-    return LAB_ENERGY_GPIO_ENABLED ? 1u : 0u;
+    return gpio_initialized;
 }

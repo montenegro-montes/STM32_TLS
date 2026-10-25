@@ -1,0 +1,1209 @@
+diff --git a/src/internal.c b/src/internal.c
+index 9d08a30..da53f13 100644
+--- a/src/internal.c
++++ b/src/internal.c
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include <wolfssl/wolfcrypt/libwolfssl_sources.h>
++#include "lab_metrics.h"
+ 
+ /*
+  * internal.c Build Options:
+@@ -6755,6 +6756,8 @@ int EccSign(WOLFSSL* ssl, const byte* in, word32 inSz, byte* out,
+ int EccVerify(WOLFSSL* ssl, const byte* in, word32 inSz, const byte* out,
+     word32 outSz, ecc_key* key, buffer* keyBufInfo)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_SIGNATURE_DISPATCH, 1, 65535u);
++
+     int ret = WC_NO_ERR_TRACE(SIG_VERIFY_E);
+ #ifdef HAVE_PK_CALLBACKS
+     const byte* keyBuf = NULL;
+@@ -6769,7 +6772,7 @@ int EccVerify(WOLFSSL* ssl, const byte* in, word32 inSz, const byte* out,
+     /* Check hash length */
+     if ((outSz > WC_MAX_DIGEST_SIZE) ||
+         (outSz < WC_MIN_DIGEST_SIZE_FOR_VERIFY)) {
+-        return BAD_LENGTH_E;
++        return LAB_RETURN(lab_scope, (BAD_LENGTH_E));
+     }
+ 
+     (void)ssl;
+@@ -6782,7 +6785,7 @@ int EccVerify(WOLFSSL* ssl, const byte* in, word32 inSz, const byte* out,
+     if (key) {
+         ret = wolfSSL_AsyncInit(ssl, &key->asyncDev, WC_ASYNC_FLAG_CALL_AGAIN);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+     }
+ #endif
+ 
+@@ -6829,13 +6832,15 @@ int EccVerify(WOLFSSL* ssl, const byte* in, word32 inSz, const byte* out,
+ 
+     WOLFSSL_LEAVE("EccVerify", ret);
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ int EccSharedSecret(WOLFSSL* ssl, ecc_key* priv_key, ecc_key* pub_key,
+         byte* pubKeyDer, word32* pubKeySz, byte* out, word32* outlen,
+         int side)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_ECDHE_SECRET, 0, 65535u);
++
+     int ret;
+ #ifdef WOLFSSL_ASYNC_CRYPT
+     WC_ASYNC_DEV* asyncDev = NULL;
+@@ -6854,7 +6859,7 @@ int EccSharedSecret(WOLFSSL* ssl, ecc_key* priv_key, ecc_key* pub_key,
+         asyncDev = &priv_key->asyncDev;
+         ret = wolfSSL_AsyncInit(ssl, asyncDev, WC_ASYNC_FLAG_CALL_AGAIN);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+     }
+ #endif
+ 
+@@ -6890,11 +6895,13 @@ int EccSharedSecret(WOLFSSL* ssl, ecc_key* priv_key, ecc_key* pub_key,
+ 
+     WOLFSSL_LEAVE("EccSharedSecret", ret);
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ int EccMakeKey(WOLFSSL* ssl, ecc_key* key, ecc_key* peer)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_ECDHE_KEYGEN, 0, 65535u);
++
+     int ret = 0;
+     int keySz = 0;
+     int ecc_curve = ECC_CURVE_DEF;
+@@ -6905,7 +6912,7 @@ int EccMakeKey(WOLFSSL* ssl, ecc_key* key, ecc_key* peer)
+     /* initialize event */
+     ret = wolfSSL_AsyncInit(ssl, &key->asyncDev, WC_ASYNC_FLAG_NONE);
+     if (ret != 0)
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+ #endif
+ 
+     /* get key size */
+@@ -6967,7 +6974,7 @@ int EccMakeKey(WOLFSSL* ssl, ecc_key* key, ecc_key* peer)
+ 
+     WOLFSSL_LEAVE("EccMakeKey", ret);
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ #endif /* HAVE_ECC */
+ 
+@@ -12242,6 +12249,8 @@ static int EdDSA_Update(WOLFSSL* ssl, const byte* data, int sz)
+ 
+ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_TRANSCRIPT_HASH, 0, 65535u);
++
+     int ret = 0;
+ #ifdef WOLFSSL_DEBUG_TLS
+     byte digest[WC_MAX_DIGEST_SIZE];
+@@ -12256,13 +12265,13 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+     (void)sz;
+ 
+     if (ssl->hsHashes == NULL) {
+-        return BAD_FUNC_ARG;
++        return LAB_RETURN(lab_scope, (BAD_FUNC_ARG));
+     }
+ 
+ #if defined(WOLFSSL_RENESAS_TSIP_TLS)
+     ret = tsip_StoreMessage(ssl, data, sz);
+     if (ret != 0 && ret != WC_NO_ERR_TRACE(CRYPTOCB_UNAVAILABLE)) {
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+     }
+ #endif /* WOLFSSL_RENESAS_TSIP_TLS */
+ 
+@@ -12278,7 +12287,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+     #ifndef NO_SHA256
+         ret = wc_Sha256Update(&ssl->hsHashes->hashSha256, data, (word32)sz);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+     #ifdef WOLFSSL_DEBUG_TLS
+         WOLFSSL_MSG("Sha256");
+         wc_Sha256GetHash(&ssl->hsHashes->hashSha256, digest);
+@@ -12288,7 +12297,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+     #ifdef WOLFSSL_SHA384
+         ret = wc_Sha384Update(&ssl->hsHashes->hashSha384, data, (word32)sz);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+     #ifdef WOLFSSL_DEBUG_TLS
+         WOLFSSL_MSG("Sha384");
+         wc_Sha384GetHash(&ssl->hsHashes->hashSha384, digest);
+@@ -12298,7 +12307,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+     #ifdef WOLFSSL_HS_HASH_SHA512
+         ret = wc_Sha512Update(&ssl->hsHashes->hashSha512, data, (word32)sz);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+     #ifdef WOLFSSL_DEBUG_TLS
+         WOLFSSL_MSG("Sha512");
+         wc_Sha512GetHash(&ssl->hsHashes->hashSha512, digest);
+@@ -12308,7 +12317,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+     #ifdef WOLFSSL_SM3
+         ret = wc_Sm3Update(&ssl->hsHashes->hashSm3, data, sz);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+     #ifdef WOLFSSL_DEBUG_TLS
+         WOLFSSL_MSG("SM3");
+         wc_Sm3GetHash(&ssl->hsHashes->hashSm3, digest);
+@@ -12321,11 +12330,11 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+                 (defined(HAVE_ED448) && !defined(NO_ED448_CLIENT_AUTH)))
+         ret = EdDSA_Update(ssl, data, sz);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+     #endif
+     }
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ /* add output to md5 and sha handshake hashes, exclude record header */
+@@ -15352,11 +15361,13 @@ int CheckForAltNames(DecodedCert* dCert, const char* domain, word32 domainLen,
+ int CheckHostName(DecodedCert* dCert, const char *domainName,
+                   size_t domainNameLen, unsigned int flags, byte isIP)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_X509_POLICY, 1, 65535u);
++
+     int checkCN;
+     int ret = WC_NO_ERR_TRACE(DOMAIN_NAME_MISMATCH);
+ 
+     if (dCert == NULL) {
+-        return BAD_FUNC_ARG;
++        return LAB_RETURN(lab_scope, (BAD_FUNC_ARG));
+     }
+ 
+     if (CheckForAltNames(dCert, domainName, (word32)domainNameLen,
+@@ -15384,7 +15395,7 @@ int CheckHostName(DecodedCert* dCert, const char *domainName,
+     }
+ #endif /* !WOLFSSL_HOSTNAME_VERIFY_ALT_NAME_ONLY */
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ int CheckIPAddr(DecodedCert* dCert, const char* ipasc, size_t ipascLen)
+@@ -17341,6 +17352,8 @@ static int CheckTrustedPeerDates(const DecodedCert* cert)
+ static int ProcessPeerCertParse(WOLFSSL* ssl, ProcPeerCertArgs* args,
+     int certType, int verify, byte** pSubjectHash, int* pAlreadySigner)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_X509_CERT, verify, args ? args->certIdx : 65535u);
++
+     int ret = 0;
+     buffer* cert;
+     byte* subjectHash = NULL;
+@@ -17358,7 +17371,7 @@ static int ProcessPeerCertParse(WOLFSSL* ssl, ProcPeerCertArgs* args,
+         || args->dCert == NULL
+     #endif
+     ) {
+-        return BAD_FUNC_ARG;
++        return LAB_RETURN(lab_scope, (BAD_FUNC_ARG));
+     }
+ 
+ PRAGMA_GCC_DIAG_PUSH
+@@ -17370,7 +17383,7 @@ PRAGMA_GCC("GCC diagnostic ignored \"-Wstrict-overflow\"")
+ 
+     /* check to make sure certificate index is valid */
+     if (args->certIdx > args->count)
+-        return BUFFER_E;
++        return LAB_RETURN(lab_scope, (BUFFER_E));
+ PRAGMA_GCC_DIAG_POP
+ 
+     /* check if returning from non-blocking OCSP */
+@@ -17378,14 +17391,14 @@ PRAGMA_GCC_DIAG_POP
+ #ifdef WOLFSSL_NONBLOCK_OCSP
+     if (args->lastErr == WC_NO_ERR_TRACE(OCSP_WANT_READ)) {
+         args->lastErr = 0; /* clear error */
+-        return 0;
++        return LAB_RETURN(lab_scope, (0));
+     }
+ #endif
+ 
+ #ifdef WOLFSSL_TRUST_PEER_CERT
+     /* we have trusted peer */
+     if (args->haveTrustPeer) {
+-        return 0;
++        return LAB_RETURN(lab_scope, (0));
+     }
+ #endif
+ 
+@@ -17444,7 +17457,7 @@ PRAGMA_GCC_DIAG_POP
+                                  sizeof(DecodedCert), ssl->heap,
+                                  DYNAMIC_TYPE_DCERT);
+             if (args->dCert == NULL) {
+-                return MEMORY_E;
++                return LAB_RETURN(lab_scope, (MEMORY_E));
+             }
+         }
+     #endif
+@@ -17461,7 +17474,7 @@ PRAGMA_GCC_DIAG_POP
+         /* setup the PK callback context */
+         ret = InitSigPkCb(ssl, &args->dCert->sigCtx);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+     #endif
+     }
+ #if defined(HAVE_CERTIFICATE_STATUS_REQUEST_V2) && !defined(NO_TLS)
+@@ -17532,17 +17545,19 @@ PRAGMA_GCC_DIAG_POP
+     }
+ #endif /* WOLFSSL_PUBLIC_ASN && HAVE_PK_CALLBACKS */
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ /* Check key sizes for certs. Is redundant check since
+    ProcessBuffer also performs this check. */
+ static int ProcessPeerCertCheckKey(WOLFSSL* ssl, ProcPeerCertArgs* args)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_X509_POLICY, 2, args ? args->certIdx : 65535u);
++
+     int ret = 0;
+ 
+     if (ssl->options.verifyNone) {
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+     }
+ 
+     switch (args->dCert->keyOID) {
+@@ -17672,7 +17687,7 @@ static int ProcessPeerCertCheckKey(WOLFSSL* ssl, ProcPeerCertArgs* args)
+             break;
+     }
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ #if defined(HAVE_OCSP) && defined(WOLFSSL_TLS13) \
+@@ -17865,15 +17880,17 @@ static int DoCertReqCtx(WOLFSSL* ssl, ProcPeerCertArgs* args,
+  * when it may not. */
+ static int CheckChainCAExtKeyUsage(const WOLFSSL* ssl, const DecodedCert* cert)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_X509_POLICY, 3, 65535u);
++
+     byte purpose;
+ 
+     if (!cert->extExtKeyUsageSet)
+-        return 0;
++        return LAB_RETURN(lab_scope, (0));
+ 
+     /* RFC 5280 6.1 keeps the trust anchor outside the certification path. A
+      * self-issued key rollover is not self-signed and stays subject to this. */
+     if (cert->selfSigned)
+-        return 0;
++        return LAB_RETURN(lab_scope, (0));
+ 
+     if (ssl->options.side == WOLFSSL_CLIENT_END)
+         purpose = EXTKEYUSE_SERVER_AUTH;
+@@ -17882,10 +17899,10 @@ static int CheckChainCAExtKeyUsage(const WOLFSSL* ssl, const DecodedCert* cert)
+ 
+     if ((cert->extExtKeyUsage & (EXTKEYUSE_ANY | purpose)) == 0) {
+         WOLFSSL_MSG("Chain CA ExtKeyUse doesn't allow TLS peer authentication");
+-        return EXTKEYUSE_AUTH_E;
++        return LAB_RETURN(lab_scope, (EXTKEYUSE_AUTH_E));
+     }
+ 
+-    return 0;
++    return LAB_RETURN(lab_scope, (0));
+ }
+ #endif /* IGNORE_KEY_EXTENSIONS */
+ 
+diff --git a/src/tls13.c b/src/tls13.c
+index 495b9af..87f23f9 100644
+--- a/src/tls13.c
++++ b/src/tls13.c
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include <wolfssl/wolfcrypt/libwolfssl_sources.h>
++#include "lab_metrics.h"
+ 
+ /*
+  * TLS 1.3-Specific Build Options:
+@@ -293,6 +294,8 @@ static int Tls13HKDFExpandLabel(WOLFSSL* ssl, byte* okm, word32 okmLen,
+                                 const byte* info, word32 infoLen,
+                                 int digest)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_HKDF, digest, 65535u);
++
+     int ret = WC_NO_ERR_TRACE(NOT_COMPILED_IN);
+ #ifdef WOLFSSL_ASYNC_REINVOKE
+     int aret;
+@@ -301,7 +304,7 @@ static int Tls13HKDFExpandLabel(WOLFSSL* ssl, byte* okm, word32 okmLen,
+      * wolfCrypt path falls through to the single push below. */
+     aret = Tls13KdfAsyncInit(ssl);
+     if (aret != 0)
+-        return aret;
++        return LAB_RETURN(lab_scope, (aret));
+ #endif
+ 
+ #if defined(HAVE_PK_CALLBACKS)
+@@ -339,7 +342,7 @@ static int Tls13HKDFExpandLabel(WOLFSSL* ssl, byte* okm, word32 okmLen,
+     if (ret == WC_NO_ERR_TRACE(WC_PENDING_E))
+         ret = wolfSSL_AsyncPush(ssl, &ssl->kdfAsyncDev);
+ #endif
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ /* Same as above, but pass in the side we are expanding for:
+@@ -352,11 +355,13 @@ static int Tls13HKDFExpandKeyLabel(WOLFSSL* ssl, byte* okm, word32 okmLen,
+                                    const byte* info, word32 infoLen,
+                                    int digest, int side)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_HKDF, digest, 65535u);
++
+     int ret;
+ #ifdef WOLFSSL_ASYNC_REINVOKE
+     ret = Tls13KdfAsyncInit(ssl);
+     if (ret != 0)
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+ #endif
+ 
+ #if defined(HAVE_PK_CALLBACKS)
+@@ -401,7 +406,7 @@ static int Tls13HKDFExpandKeyLabel(WOLFSSL* ssl, byte* okm, word32 okmLen,
+ #endif
+     (void)ssl;
+     (void)side;
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ 
+@@ -1417,6 +1422,8 @@ static int DeriveTrafficSecret(WOLFSSL* ssl, byte* secret, int side)
+ static int Tls13_HKDF_Extract(WOLFSSL *ssl, byte* prk, const byte* salt,
+                               int saltLen, byte* ikm, int ikmLen, int digest)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_HKDF, digest, 65535u);
++
+     int ret;
+ #ifdef HAVE_PK_CALLBACKS
+     void *cb_ctx;
+@@ -1426,7 +1433,7 @@ static int Tls13_HKDF_Extract(WOLFSSL *ssl, byte* prk, const byte* salt,
+ #ifdef WOLFSSL_ASYNC_REINVOKE
+     ret = Tls13KdfAsyncInit(ssl);
+     if (ret != 0)
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+ #endif
+ 
+ #ifdef HAVE_PK_CALLBACKS
+@@ -1457,7 +1464,7 @@ static int Tls13_HKDF_Extract(WOLFSSL *ssl, byte* prk, const byte* salt,
+     if (ret == WC_NO_ERR_TRACE(WC_PENDING_E))
+         ret = wolfSSL_AsyncPush(ssl, &ssl->kdfAsyncDev);
+ #endif
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ /* Derive the early secret using HKDF Extract.
+@@ -1701,6 +1708,8 @@ void Tls13FreeHsHmac(WOLFSSL* ssl)
+ static int BuildTls13HandshakeHmac(WOLFSSL* ssl, byte* key, byte* hash,
+     word32* pHashSz)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_FINISHED_HMAC, 0, 65535u);
++
+ #ifndef WOLFSSL_ASYNC_REINVOKE
+     WC_DECLARE_VAR(verifyHmac, Hmac, 1, 0);
+ #endif
+@@ -1709,7 +1718,7 @@ static int BuildTls13HandshakeHmac(WOLFSSL* ssl, byte* key, byte* hash,
+     int  ret = WC_NO_ERR_TRACE(BAD_FUNC_ARG);
+ 
+     if (ssl == NULL || key == NULL || hash == NULL) {
+-        return BAD_FUNC_ARG;
++        return LAB_RETURN(lab_scope, (BAD_FUNC_ARG));
+     }
+ 
+     /* Get the hash of the previous handshake messages. */
+@@ -1747,7 +1756,7 @@ static int BuildTls13HandshakeHmac(WOLFSSL* ssl, byte* key, byte* hash,
+             break;
+     }
+     if (ret != 0)
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+ 
+ #ifdef WOLFSSL_DEBUG_TLS
+     WOLFSSL_MSG("  Key");
+@@ -1769,11 +1778,11 @@ static int BuildTls13HandshakeHmac(WOLFSSL* ssl, byte* key, byte* hash,
+         ssl->hsHmac = (Hmac*)XMALLOC(sizeof(Hmac), ssl->heap,
+                                      DYNAMIC_TYPE_HMAC);
+         if (ssl->hsHmac == NULL)
+-            return MEMORY_E;
++            return LAB_RETURN(lab_scope, (MEMORY_E));
+         ret = wc_HmacInit(ssl->hsHmac, ssl->heap, ssl->devId);
+         if (ret != 0) {
+             Tls13FreeHsHmac(ssl);
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+         }
+         ssl->hsHmacStep = 0;
+         ssl->hsHmacOut = hash;
+@@ -1782,7 +1791,7 @@ static int BuildTls13HandshakeHmac(WOLFSSL* ssl, byte* key, byte* hash,
+     ret = Tls13KdfAsyncInit(ssl);
+     if (ret != 0) {
+         Tls13FreeHsHmac(ssl);
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+     }
+     if (ssl->hsHmacStep == 0) {
+         ret = wc_HmacSetKey(ssl->hsHmac, hashType, key,
+@@ -1798,11 +1807,11 @@ static int BuildTls13HandshakeHmac(WOLFSSL* ssl, byte* key, byte* hash,
+     if (ret == 0 && ssl->hsHmacStep == 2)
+         ret = wc_HmacFinal(ssl->hsHmac, hash);
+     if (ret == WC_NO_ERR_TRACE(WC_PENDING_E))
+-        return wolfSSL_AsyncPush(ssl, &ssl->kdfAsyncDev);
++        return LAB_RETURN(lab_scope, (wolfSSL_AsyncPush(ssl, &ssl->kdfAsyncDev)));
+     Tls13FreeHsHmac(ssl);
+ #else
+     WC_ALLOC_VAR_EX(verifyHmac, Hmac, 1, NULL, DYNAMIC_TYPE_HMAC,
+-        return MEMORY_E);
++        return LAB_RETURN(lab_scope, (MEMORY_E)));
+ 
+     /* Calculate the verify data. */
+     ret = wc_HmacInit(verifyHmac, ssl->heap, ssl->devId);
+@@ -1826,7 +1835,7 @@ static int BuildTls13HandshakeHmac(WOLFSSL* ssl, byte* key, byte* hash,
+     if (pHashSz)
+         *pHashSz = (word32)hashSz;
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ /* The length of the label to use when deriving keys. */
+@@ -2954,6 +2963,8 @@ static int Tls13IntegrityOnly_Encrypt(WOLFSSL* ssl, byte* output,
+ static int EncryptTls13(WOLFSSL* ssl, byte* output, const byte* input,
+                         word16 sz, const byte* aad, word16 aadSz, int asyncOkay)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_AEAD_ENCRYPT, 0, 65535u);
++
+     int    ret    = 0;
+     word16 dataSz;
+     word16 macSz  = ssl->specs.aead_mac_size;
+@@ -2968,7 +2979,7 @@ static int EncryptTls13(WOLFSSL* ssl, byte* output, const byte* input,
+ 
+     WOLFSSL_ENTER("EncryptTls13");
+     if (sz < ssl->specs.aead_mac_size)
+-        return BUFFER_E;
++        return LAB_RETURN(lab_scope, (BUFFER_E));
+     dataSz = sz - ssl->specs.aead_mac_size;
+ 
+     (void)output;
+@@ -2990,7 +3001,7 @@ static int EncryptTls13(WOLFSSL* ssl, byte* output, const byte* input,
+         if (ret > 0) {
+             ret = 0; /* tsip_Tls13AesEncrypt returns output size */
+         }
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+     }
+     ret = 0;
+ #endif /* WOLFSSL_RENESAS_TSIP_TLS */
+@@ -3025,7 +3036,7 @@ static int EncryptTls13(WOLFSSL* ssl, byte* output, const byte* input,
+             #endif
+             }
+             if (ssl->encrypt.nonce == NULL)
+-                return MEMORY_E;
++                return LAB_RETURN(lab_scope, (MEMORY_E));
+ 
+             BuildTls13Nonce(ssl, ssl->encrypt.nonce, ssl->keys.aead_enc_imp_IV,
+                             ssl->specs.iv_size, CUR_ORDER);
+@@ -3157,7 +3168,7 @@ static int EncryptTls13(WOLFSSL* ssl, byte* output, const byte* input,
+ 
+                 default:
+                     WOLFSSL_MSG("wolfSSL Encrypt programming error");
+-                    return ENCRYPT_ERROR;
++                    return LAB_RETURN(lab_scope, (ENCRYPT_ERROR));
+             }
+ 
+         #ifdef WOLFSSL_ASYNC_CRYPT
+@@ -3168,7 +3179,7 @@ static int EncryptTls13(WOLFSSL* ssl, byte* output, const byte* input,
+                     !defined(WOLF_CRYPTO_CB_ASYNC_POLL)
+                     /* wc_AsyncWait() never runs a callback: leave the state
+                      * at CIPHER_STATE_DO for the caller to re-invoke. */
+-                    return ret;
++                    return LAB_RETURN(lab_scope, (ret));
+                 #else
+                     ret = wc_AsyncWait(ret, asyncDev, event_flags);
+                 #endif
+@@ -3182,7 +3193,7 @@ static int EncryptTls13(WOLFSSL* ssl, byte* output, const byte* input,
+                 #endif
+                     /* Else stay at CIPHER_STATE_DO: the retry must re-invoke
+                      * the callback or the record goes out unencrypted. */
+-                    return wolfSSL_AsyncPush(ssl, asyncDev);
++                    return LAB_RETURN(lab_scope, (wolfSSL_AsyncPush(ssl, asyncDev)));
+                 }
+             }
+         #endif
+@@ -3212,7 +3223,7 @@ static int EncryptTls13(WOLFSSL* ssl, byte* output, const byte* input,
+                     sizeof(ssl->encrypt.sanityCheck)) == 0) {
+ 
+                 WOLFSSL_MSG("EncryptTls13 sanity check failed! Glitch?");
+-                return ENCRYPT_ERROR;
++                return LAB_RETURN(lab_scope, (ENCRYPT_ERROR));
+             }
+             ForceZero(ssl->encrypt.sanityCheck,
+                 sizeof(ssl->encrypt.sanityCheck));
+@@ -3239,7 +3250,7 @@ static int EncryptTls13(WOLFSSL* ssl, byte* output, const byte* input,
+     /* Reset state */
+     ssl->encrypt.state = CIPHER_STATE_BEGIN;
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ #if defined(HAVE_CHACHA) && defined(HAVE_POLY1305)
+@@ -3333,6 +3344,8 @@ static int Tls13IntegrityOnly_Decrypt(WOLFSSL* ssl, byte* output,
+ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+                  const byte* aad, word16 aadSz)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_AEAD_DECRYPT, 0, 65535u);
++
+     int    ret    = 0;
+     word16 dataSz;
+     word16 macSz  = ssl->specs.aead_mac_size;
+@@ -3340,7 +3353,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+ 
+     WOLFSSL_ENTER("DecryptTls13");
+     if (sz < ssl->specs.aead_mac_size) {
+-        return BAD_FUNC_ARG;
++        return LAB_RETURN(lab_scope, (BAD_FUNC_ARG));
+     }
+     dataSz = sz - ssl->specs.aead_mac_size;
+ 
+@@ -3354,7 +3367,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+             WOLFSSL_ERROR_VERBOSE(ret);
+         }
+         #endif
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+     }
+ #endif
+ 
+@@ -3363,7 +3376,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+     if (ret != WC_NO_ERR_TRACE(WC_NO_PENDING_E)) {
+         /* check for still pending */
+         if (ret == WC_NO_ERR_TRACE(WC_PENDING_E))
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+ 
+         ssl->error = 0; /* clear async */
+ 
+@@ -3408,7 +3421,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+             #endif
+             }
+             if (ssl->decrypt.nonce == NULL)
+-                return MEMORY_E;
++                return LAB_RETURN(lab_scope, (MEMORY_E));
+ 
+             BuildTls13Nonce(ssl, ssl->decrypt.nonce, ssl->keys.aead_dec_imp_IV,
+                             ssl->specs.iv_size, PEER_ORDER);
+@@ -3531,7 +3544,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+             #endif
+                 default:
+                     WOLFSSL_MSG("wolfSSL Decrypt programming error");
+-                    return DECRYPT_ERROR;
++                    return LAB_RETURN(lab_scope, (DECRYPT_ERROR));
+             }
+ 
+         #ifdef WOLFSSL_ASYNC_CRYPT
+@@ -3547,7 +3560,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+                  * CIPHER_STATE_DO so the retry re-enters the AEAD;
+                  * advancing would hand back the undecrypted record. */
+             #endif
+-                return ret;
++                return LAB_RETURN(lab_scope, (ret));
+             }
+         #endif
+ 
+@@ -3588,7 +3601,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+         WOLFSSL_ERROR_VERBOSE(ret);
+     }
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ /* Build SSL Message, encrypted.
+@@ -12758,6 +12771,8 @@ static int decodeFalconKey(WOLFSSL* ssl, int level)
+ static int DoTls13CertificateVerify(WOLFSSL* ssl, byte* input,
+                                     word32* inOutIdx, word32 totalSz)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_CV, ssl ? ssl->options.peerSigAlgo : 0, 65535u);
++
+     int         ret = 0;
+     byte*       sig = NULL;
+ #ifndef NO_RSA
+@@ -13640,7 +13655,7 @@ exit_dcv:
+         /* Mark message as not received so it can process again */
+         ssl->msgsReceived.got_certificate_verify = 0;
+ 
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+     }
+     else
+ #endif /* WOLFSSL_ASYNC_CRYPT */
+@@ -13667,7 +13682,7 @@ exit_dcv:
+     }
+ #endif
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ #endif /* !NO_RSA || HAVE_ECC || HAVE_ED25519 || HAVE_ED448 ||
+         * HAVE_FALCON || WOLFSSL_HAVE_MLDSA || WOLFSSL_HAVE_SLHDSA */
+@@ -13696,6 +13711,8 @@ exit_dcv:
+ int DoTls13Finished(WOLFSSL* ssl, const byte* input, word32* inOutIdx,
+                            word32 size, word32 totalSz, int sniff)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_SERVER_FINISHED, 0, 65535u);
++
+     int    ret;
+     word32 finishedSz = 0;
+     byte*  secret;
+@@ -13893,7 +13910,7 @@ cleanup:
+     WOLFSSL_LEAVE("DoTls13Finished", ret);
+     WOLFSSL_END(WC_FUNC_FINISHED_DO);
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ #if !defined(NO_WOLFSSL_CLIENT) || !defined(NO_WOLFSSL_SERVER)
+@@ -13904,6 +13921,8 @@ cleanup:
+  */
+ static int SendTls13Finished(WOLFSSL* ssl)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_CLIENT_FINISHED, 0, 65535u);
++
+     byte  finishedSz = ssl->specs.hash_size;
+     byte* input;
+     byte* output;
+@@ -13944,7 +13963,7 @@ static int SendTls13Finished(WOLFSSL* ssl)
+ #endif /* WOLFSSL_DTLS13 */
+     /* Check buffers are big enough and grow if needed. */
+     if ((ret = CheckAvailableSize(ssl, outputSz)) != 0)
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+ 
+     /* get output buffer */
+     output = GetOutputBuffer(ssl);
+@@ -13969,7 +13988,7 @@ static int SendTls13Finished(WOLFSSL* ssl)
+     if (ssl->options.side == WOLFSSL_CLIENT_END) {
+         ret = tsip_Tls13SendFinished(ssl, output, outputSz, input, 1);
+         if (ret != WC_NO_ERR_TRACE(CRYPTOCB_UNAVAILABLE)) {
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+         }
+         ret = 0;
+     }
+@@ -13981,7 +14000,7 @@ static int SendTls13Finished(WOLFSSL* ssl)
+                                    ssl->keys.client_write_MAC_secret,
+                                    WOLFSSL_CLIENT_END);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+ 
+         secret = ssl->keys.client_write_MAC_secret;
+     }
+@@ -13995,19 +14014,19 @@ static int SendTls13Finished(WOLFSSL* ssl)
+                                    ssl->keys.client_write_MAC_secret,
+                                    WOLFSSL_CLIENT_END);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+ 
+         ret = DeriveFinishedSecret(ssl, ssl->serverSecret,
+                                    ssl->keys.server_write_MAC_secret,
+                                    WOLFSSL_SERVER_END);
+         if (ret != 0)
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+ 
+         secret = ssl->keys.server_write_MAC_secret;
+     }
+     ret = BuildTls13HandshakeHmac(ssl, secret, &input[headerSz], NULL);
+     if (ret != 0)
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+     #ifdef WOLFSSL_HAVE_TLS_UNIQUE
+         if (ssl->options.side == WOLFSSL_CLIENT_END) {
+             XMEMCPY(ssl->clientFinished, &input[headerSz], finishedSz);
+@@ -14029,7 +14048,7 @@ tls13_send_finished_encrypt:
+             (word16)(Dtls13GetRlHeaderLength(ssl, 1) + headerSz + finishedSz), finished,
+             1);
+         if (dtlsRet != 0 && dtlsRet != WC_NO_ERR_TRACE(WANT_WRITE))
+-            return dtlsRet;
++            return LAB_RETURN(lab_scope, (dtlsRet));
+ 
+     } else
+ #endif /* WOLFSSL_DTLS13 */
+@@ -14043,10 +14062,10 @@ tls13_send_finished_encrypt:
+             /* Propagate a pending record encryption rather than reporting it
+              * as a build failure: the retry resumes the record. */
+             if (sendSz == WC_NO_ERR_TRACE(WC_PENDING_E))
+-                return sendSz;
++                return LAB_RETURN(lab_scope, (sendSz));
+         #endif
+             WOLFSSL_ERROR_VERBOSE(BUILD_MSG_ERROR);
+-            return BUILD_MSG_ERROR;
++            return LAB_RETURN(lab_scope, (BUILD_MSG_ERROR));
+         }
+ 
+         #if defined(WOLFSSL_CALLBACKS) || defined(OPENSSL_EXTRA)
+@@ -14055,7 +14074,7 @@ tls13_send_finished_encrypt:
+                 ret = AddPacketInfo(ssl, "Finished", handshake, output, sendSz,
+                               WRITE_PROTO, 0, ssl->heap);
+                 if (ret != 0)
+-                    return ret;
++                    return LAB_RETURN(lab_scope, (ret));
+             }
+         #endif
+ 
+@@ -14077,7 +14096,7 @@ tls13_send_finished_derives:
+             if (ret != 0) {
+                 if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                     ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                return ret;
++                return LAB_RETURN(lab_scope, (ret));
+             }
+             ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_MASTER_SECRET;
+         }
+@@ -14097,7 +14116,7 @@ tls13_send_finished_derives:
+             if (ret != 0) {
+                 if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                     ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                return ret;
++                return LAB_RETURN(lab_scope, (ret));
+             }
+             ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_ENC_TRAFFIC_KEYS;
+         }
+@@ -14107,7 +14126,7 @@ tls13_send_finished_derives:
+             if (ret != 0) {
+                 if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                     ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                return ret;
++                return LAB_RETURN(lab_scope, (ret));
+             }
+             ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_TRAFFIC_KEYS;
+         }
+@@ -14118,7 +14137,7 @@ tls13_send_finished_derives:
+             if (ret != 0) {
+                 if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                     ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                return ret;
++                return LAB_RETURN(lab_scope, (ret));
+             }
+             ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_TRAFFIC_KEYS;
+         }
+@@ -14128,7 +14147,7 @@ tls13_send_finished_derives:
+             if (ret != 0) {
+                 if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                     ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                return ret;
++                return LAB_RETURN(lab_scope, (ret));
+             }
+             ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_ENC_KEYS_SET;
+         }
+@@ -14146,7 +14165,7 @@ tls13_send_finished_derives:
+                 if (ret != 0) {
+                     if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                         ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                    return ret;
++                    return LAB_RETURN(lab_scope, (ret));
+                 }
+                 ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_DTLS_TRAFFIC_EPOCH;
+             }
+@@ -14164,7 +14183,7 @@ tls13_send_finished_derives:
+                 if (ret != 0) {
+                     if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                         ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                    return ret;
++                    return LAB_RETURN(lab_scope, (ret));
+                 }
+                 ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_EARLY_ENC_KEYS;
+             }
+@@ -14176,7 +14195,7 @@ tls13_send_finished_derives:
+             if (ret != 0) {
+                 if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                     ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                return ret;
++                return LAB_RETURN(lab_scope, (ret));
+             }
+             ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_EARLY_KEYS_SET;
+         }
+@@ -14187,7 +14206,7 @@ tls13_send_finished_derives:
+             if (ret != 0) {
+                 if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                     ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                return ret;
++                return LAB_RETURN(lab_scope, (ret));
+             }
+             ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_RESUMPTION_SECRET;
+         }
+@@ -14208,7 +14227,7 @@ tls13_send_finished_derives:
+                 if (ret != 0) {
+                     if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
+                         ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
+-                    return ret;
++                    return LAB_RETURN(lab_scope, (ret));
+                 }
+                 ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_DTLS_EPOCH_SET;
+             }
+@@ -14236,17 +14255,17 @@ tls13_send_finished_derives:
+         WOLFSSL_LEAVE("SendTls13Finished", ret);
+         WOLFSSL_END(WC_FUNC_FINISHED_SEND);
+ 
+-        return dtlsRet;
++        return LAB_RETURN(lab_scope, (dtlsRet));
+     }
+ #endif /* WOLFSSL_DTLS13 */
+ 
+     if ((ret = SendBuffered(ssl)) != 0)
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+ 
+     WOLFSSL_LEAVE("SendTls13Finished", ret);
+     WOLFSSL_END(WC_FUNC_FINISHED_SEND);
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ #endif /* !NO_WOLFSSL_CLIENT || !NO_WOLFSSL_SERVER */
+ 
+diff --git a/wolfcrypt/src/asn.c b/wolfcrypt/src/asn.c
+index 96af2aa..a7d0d10 100644
+--- a/wolfcrypt/src/asn.c
++++ b/wolfcrypt/src/asn.c
+@@ -41,6 +41,7 @@
+  */
+ 
+ #include <wolfssl/wolfcrypt/libwolfssl_sources.h>
++#include "lab_metrics.h"
+ 
+ /*
+ ASN Options:
+@@ -18056,6 +18057,8 @@ int ConfirmSignature(SignatureCtx* sigCtx,
+     const byte* sigParams, word32 sigParamsSz,
+     byte* rsaKeyIdx)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_X509_SIGNATURE, sigOID, 65535u);
++
+     int ret = WC_NO_ERR_TRACE(ASN_SIG_CONFIRM_E); /* default to failure */
+ 
+ #if defined(WOLFSSL_RENESAS_TSIP_TLS) || defined(WOLFSSL_RENESAS_FSPSM_TLS)
+@@ -18064,7 +18067,7 @@ int ConfirmSignature(SignatureCtx* sigCtx,
+ 
+     if (sigCtx == NULL || buf == NULL || bufSz == 0 || key == NULL ||
+         keySz == 0 || sig == NULL || sigSz == 0) {
+-        return BAD_FUNC_ARG;
++        return LAB_RETURN(lab_scope, (BAD_FUNC_ARG));
+     }
+ 
+     (void)key;
+@@ -19133,12 +19136,12 @@ exit_cs:
+ 
+ #ifdef WOLFSSL_ASYNC_CRYPT
+     if (ret == WC_NO_ERR_TRACE(WC_PENDING_E))
+-        return ret;
++        return LAB_RETURN(lab_scope, (ret));
+ #endif
+ 
+     FreeSignatureCtx(sigCtx);
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ #ifndef IGNORE_NAME_CONSTRAINTS
+diff --git a/wolfcrypt/src/ecc.c b/wolfcrypt/src/ecc.c
+index 05614fc..acc11b7 100644
+--- a/wolfcrypt/src/ecc.c
++++ b/wolfcrypt/src/ecc.c
+@@ -23,6 +23,7 @@
+ #define _WC_BUILDING_ECC_C
+ 
+ #include <wolfssl/wolfcrypt/libwolfssl_sources.h>
++#include "lab_metrics.h"
+ 
+ #ifdef WOLFSSL_ECC_NO_SMALL_STACK
+ #undef WOLFSSL_SMALL_STACK
+@@ -9371,6 +9372,9 @@ WOLFSSL_ABI
+ int wc_ecc_verify_hash(const byte* sig, word32 siglen, const byte* hash,
+                        word32 hashlen, int* res, ecc_key* key)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_SIGNATURE, 1, 65535u);
++    LAB_VALID(lab_scope, res);
++
+     int err;
+ 
+ #if defined(WOLFSSL_ASYNC_CRYPT) && defined(WC_ASYNC_ENABLE_ECC)
+@@ -9387,17 +9391,17 @@ int wc_ecc_verify_hash(const byte* sig, word32 siglen, const byte* hash,
+ #endif
+ 
+     if (MP_BITS_OVER_MAX(ECC_KEY_MAX_BITS(key), MAX_ECC_BITS_USE)) {
+-        return WC_KEY_SIZE_E;
++        return LAB_RETURN(lab_scope, (WC_KEY_SIZE_E));
+     }
+ 
+     if (sig == NULL || hash == NULL || res == NULL || key == NULL) {
+-        return ECC_BAD_ARG_E;
++        return LAB_RETURN(lab_scope, (ECC_BAD_ARG_E));
+     }
+ 
+     /* Check hash length */
+     if ((hashlen > WC_MAX_DIGEST_SIZE) ||
+         (hashlen < WC_MIN_DIGEST_SIZE_FOR_VERIFY)) {
+-        return BAD_LENGTH_E;
++        return LAB_RETURN(lab_scope, (BAD_LENGTH_E));
+     }
+ 
+ #ifdef WOLF_CRYPTO_CB
+@@ -9407,7 +9411,7 @@ int wc_ecc_verify_hash(const byte* sig, word32 siglen, const byte* hash,
+     {
+         err = wc_CryptoCb_EccVerify(sig, siglen, hash, hashlen, res, key);
+         if (err != WC_NO_ERR_TRACE(CRYPTOCB_UNAVAILABLE))
+-            return err;
++            return LAB_RETURN(lab_scope, (err));
+         /* fall-through when unavailable */
+     }
+ #endif
+@@ -9418,12 +9422,12 @@ int wc_ecc_verify_hash(const byte* sig, word32 siglen, const byte* hash,
+     (void)s;
+     (void)r;
+     (void)err;
+-    return NO_VALID_DEVID;
++    return LAB_RETURN(lab_scope, (NO_VALID_DEVID));
+ #else /* !WOLF_CRYPTO_CB_ONLY_ECC */
+ #if defined(WOLFSSL_ASYNC_CRYPT) && defined(WC_ASYNC_ENABLE_ECC)
+     err = wc_ecc_alloc_async(key);
+     if (err != 0)
+-        return err;
++        return LAB_RETURN(lab_scope, (err));
+     r = key->r;
+     s = key->s;
+ #else
+@@ -9431,27 +9435,27 @@ int wc_ecc_verify_hash(const byte* sig, word32 siglen, const byte* hash,
+         DYNAMIC_TYPE_ECC);
+     #ifdef MP_INT_SIZE_CHECK_NULL
+     if (r == NULL)
+-        return MEMORY_E;
++        return LAB_RETURN(lab_scope, (MEMORY_E));
+     #endif
+     NEW_MP_INT_SIZE(s, ECC_KEY_MAX_BITS_NONULLCHECK(key), key->heap,
+         DYNAMIC_TYPE_ECC);
+     #ifdef MP_INT_SIZE_CHECK_NULL
+     if (s == NULL) {
+         FREE_MP_INT_SIZE(r, key->heap, DYNAMIC_TYPE_ECC);
+-        return MEMORY_E;
++        return LAB_RETURN(lab_scope, (MEMORY_E));
+     }
+     #endif
+     err = INIT_MP_INT_SIZE(r, ECC_KEY_MAX_BITS_NONULLCHECK(key));
+     if (err != 0) {
+         FREE_MP_INT_SIZE(s, key->heap, DYNAMIC_TYPE_ECC);
+         FREE_MP_INT_SIZE(r, key->heap, DYNAMIC_TYPE_ECC);
+-        return err;
++        return LAB_RETURN(lab_scope, (err));
+     }
+     err = INIT_MP_INT_SIZE(s, ECC_KEY_MAX_BITS_NONULLCHECK(key));
+     if (err != 0) {
+         FREE_MP_INT_SIZE(s, key->heap, DYNAMIC_TYPE_ECC);
+         FREE_MP_INT_SIZE(r, key->heap, DYNAMIC_TYPE_ECC);
+-        return err;
++        return LAB_RETURN(lab_scope, (err));
+     }
+ #endif /* WOLFSSL_ASYNC_CRYPT */
+ 
+@@ -9487,7 +9491,7 @@ int wc_ecc_verify_hash(const byte* sig, word32 siglen, const byte* hash,
+             }
+             if (siglen != keySz * 2) {
+                 WOLFSSL_MSG("Error: ECDSA Verify raw signature size");
+-                return WC_NO_ERR_TRACE(ECC_BAD_ARG_E);
++                return LAB_RETURN(lab_scope, (WC_NO_ERR_TRACE(ECC_BAD_ARG_E)));
+             }
+ 
+             /* Import signature into r,s */
+@@ -9538,7 +9542,7 @@ int wc_ecc_verify_hash(const byte* sig, word32 siglen, const byte* hash,
+     if (err == WC_NO_ERR_TRACE(WC_PENDING_E)) {
+         if (!isPrivateKeyOnly) /* do not advance state if doing make pub key */
+             key->state++;
+-        return err;
++        return LAB_RETURN(lab_scope, (err));
+     }
+ #endif
+ 
+@@ -9552,7 +9556,7 @@ int wc_ecc_verify_hash(const byte* sig, word32 siglen, const byte* hash,
+ 
+     /* make sure required variables are reset */
+     wc_ecc_reset(key);
+-    return err;
++    return LAB_RETURN(lab_scope, (err));
+ #endif /* !WOLF_CRYPTO_CB_ONLY_ECC */
+ }
+ 
+diff --git a/wolfcrypt/src/wc_mldsa.c b/wolfcrypt/src/wc_mldsa.c
+index 1d8decc..2962b95 100644
+--- a/wolfcrypt/src/wc_mldsa.c
++++ b/wolfcrypt/src/wc_mldsa.c
+@@ -179,6 +179,7 @@
+ #define _WC_BUILDING_WC_MLDSA_C
+ 
+ #include <wolfssl/wolfcrypt/libwolfssl_sources.h>
++#include "lab_metrics.h"
+ 
+ #if defined(WOLFSSL_HAVE_MLDSA)
+ 
+@@ -13834,6 +13835,9 @@ int wc_MlDsaKey_SignMuWithSeed(wc_MlDsaKey* key, byte* sig, word32 *sigLen,
+ int wc_MlDsaKey_VerifyCtx(wc_MlDsaKey* key, const byte* sig, word32 sigLen,
+     const byte* ctx, byte ctxLen, const byte* msg, word32 msgLen, int* res)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_SIGNATURE, 2, 65535u);
++    LAB_VALID(lab_scope, res);
++
+     int ret = 0;
+ 
+     /* Validate parameters. */
+@@ -13865,7 +13869,7 @@ int wc_MlDsaKey_VerifyCtx(wc_MlDsaKey* key, const byte* sig, word32 sigLen,
+             ret = wc_CryptoCb_PqcVerify(sig, sigLen, msg, msgLen, ctx, ctxLen,
+                     WC_HASH_TYPE_NONE, res, WC_PQC_SIG_TYPE_MLDSA, key);
+             if (ret != WC_NO_ERR_TRACE(CRYPTOCB_UNAVAILABLE))
+-                return ret;
++                return LAB_RETURN(lab_scope, (ret));
+             /* fall-through when unavailable */
+             ret = 0;
+         }
+@@ -13884,7 +13888,7 @@ int wc_MlDsaKey_VerifyCtx(wc_MlDsaKey* key, const byte* sig, word32 sigLen,
+     }
+ #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ #ifdef WOLFSSL_MLDSA_NO_CTX
+diff --git a/wolfcrypt/src/wc_mlkem.c b/wolfcrypt/src/wc_mlkem.c
+index c9f78c1..96aede3 100644
+--- a/wolfcrypt/src/wc_mlkem.c
++++ b/wolfcrypt/src/wc_mlkem.c
+@@ -74,6 +74,7 @@
+ #define _WC_BUILDING_WC_MLKEM_C
+ 
+ #include <wolfssl/wolfcrypt/libwolfssl_sources.h>
++#include "lab_metrics.h"
+ 
+ #ifdef WOLFSSL_HAVE_MLKEM
+ 
+@@ -704,6 +705,8 @@ int wc_MlKemKey_Free(MlKemKey* key)
+  */
+ int wc_MlKemKey_MakeKey(MlKemKey* key, WC_RNG* rng)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_MLKEM_KEYGEN, 0, 65535u);
++
+ #ifndef WC_NO_RNG
+     int ret = 0;
+     unsigned char rand[WC_ML_KEM_MAKEKEY_RAND_SZ];
+@@ -724,7 +727,7 @@ int wc_MlKemKey_MakeKey(MlKemKey* key, WC_RNG* rng)
+         if (ret == WC_NO_ERR_TRACE(WC_PENDING_E))
+             ret = BAD_STATE_E; /* async unsupported for KEM keygen */
+         if (ret != WC_NO_ERR_TRACE(CRYPTOCB_UNAVAILABLE))
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+         /* fall-through when unavailable */
+         ret = 0;
+     }
+@@ -763,11 +766,11 @@ int wc_MlKemKey_MakeKey(MlKemKey* key, WC_RNG* rng)
+ #endif
+ 
+     /* Step 4: return ret != 0 on falsum or internal key generation failure. */
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ #else
+     (void)key;
+     (void)rng;
+-    return NOT_COMPILED_IN;
++    return LAB_RETURN(lab_scope, (NOT_COMPILED_IN));
+ #endif /* WC_NO_RNG */
+ }
+ 
+@@ -2107,6 +2110,8 @@ static MLKEM_NOINLINE int mlkemkey_decapsulate(MlKemKey* key, byte* m,
+ int wc_MlKemKey_Decapsulate(MlKemKey* key, unsigned char* ss,
+     const unsigned char* ct, word32 len)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_MLKEM_DECAPS, 0, 65535u);
++
+     int ret = 0;
+     unsigned int ctSz = 0;
+ #ifndef WOLF_CRYPTO_CB_ONLY_MLKEM
+@@ -2185,7 +2190,7 @@ int wc_MlKemKey_Decapsulate(MlKemKey* key, unsigned char* ss,
+         if (ret == WC_NO_ERR_TRACE(WC_PENDING_E))
+             ret = BAD_STATE_E; /* async unsupported for KEM decaps */
+         if (ret != WC_NO_ERR_TRACE(CRYPTOCB_UNAVAILABLE))
+-            return ret;
++            return LAB_RETURN(lab_scope, (ret));
+         /* fall-through when unavailable */
+         ret = 0;
+     }
+@@ -2303,7 +2308,7 @@ int wc_MlKemKey_Decapsulate(MlKemKey* key, unsigned char* ss,
+ #endif
+ #endif /* WOLF_CRYPTO_CB_ONLY_MLKEM */
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ #endif /* WOLFSSL_MLKEM_NO_DECAPSULATE */
+ 
+diff --git a/wolfcrypt/src/wc_slhdsa.c b/wolfcrypt/src/wc_slhdsa.c
+index 2db798b..bb673a9 100644
+--- a/wolfcrypt/src/wc_slhdsa.c
++++ b/wolfcrypt/src/wc_slhdsa.c
+@@ -23,6 +23,7 @@
+ #define _WC_BUILDING_WC_SLHDSA_C
+ 
+ #include <wolfssl/wolfcrypt/libwolfssl_sources.h>
++#include "lab_metrics.h"
+ 
+ #ifdef WOLFSSL_HAVE_SLHDSA
+ 
+@@ -9880,6 +9881,8 @@ static int slhdsakey_verify(SlhDsaKey* key, byte* md, const byte* sig)
+ int wc_SlhDsaKey_Verify(SlhDsaKey* key, const byte* ctx, byte ctxSz,
+     const byte* msg, word32 msgSz, const byte* sig, word32 sigSz)
+ {
++    LAB_SCOPE(lab_scope, LAB_M_SIGNATURE, 3, 65535u);
++
+     int ret = 0;
+ 
+     /* Validate parameters. */
+@@ -9914,8 +9917,8 @@ int wc_SlhDsaKey_Verify(SlhDsaKey* key, const byte* ctx, byte ctxSz,
+                 WC_HASH_TYPE_NONE, &res, WC_PQC_SIG_TYPE_SLHDSA, key);
+             if (ret != WC_NO_ERR_TRACE(CRYPTOCB_UNAVAILABLE)) {
+                 if (ret != 0)
+-                    return ret;
+-                return (res == 1) ? 0 : SIG_VERIFY_E;
++                    return LAB_RETURN(lab_scope, (ret));
++                return LAB_RETURN(lab_scope, ((res == 1) ? 0 : SIG_VERIFY_E));
+             }
+             /* fall-through when unavailable */
+             ret = 0;
+@@ -9983,7 +9986,7 @@ int wc_SlhDsaKey_Verify(SlhDsaKey* key, const byte* ctx, byte ctxSz,
+     }
+ #endif /* WOLF_CRYPTO_CB_ONLY_SLHDSA */
+ 
+-    return ret;
++    return LAB_RETURN(lab_scope, (ret));
+ }
+ 
+ /* Verify SLH-DSA signature using internal interface -- M' provided directly.
+

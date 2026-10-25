@@ -1,6 +1,8 @@
 /* One explicitly provisioned laboratory landmark TLS network profile. */
 #include "mtc_network_fixture.h"
 #include "mtc_network_landmark_fixture.h"
+#include "signature_material.h"
+#include "lab_runtime.h"
 #include <string.h>
 int mtc_network_landmark_fixture_run(UART_HandleTypeDef *uart,MtcNetworkGroup group)
 {
@@ -16,6 +18,7 @@ int mtc_network_landmark_fixture_run(UART_HandleTypeDef *uart,MtcNetworkGroup gr
     config.expected_dns=MTC_NETWORK_EXPECTED_DNS;
     config.expected_dns_len=sizeof(MTC_NETWORK_EXPECTED_DNS)-1;
     config.group=group;config.phase_timeout_ms=120000u;
+    if(lab_runtime_signature_selected)return lab_signature_mtc_run(uart,group,1);
     /* Canonical binary OID bytes for caID 32473.101, not its text form. */
     { static const uint8_t ca_id[]={0x81,0xfd,0x59,0x65};
       memcpy(provision.ca_binary,ca_id,sizeof(ca_id));

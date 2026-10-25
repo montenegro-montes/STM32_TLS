@@ -1,11 +1,15 @@
 /* Separate SecP256r1MLKEM768 UART verification test. No UART printf.
  * Derived from the existing lab client; original source remains unchanged.
- * Server: OpenSSL s_server -rev (PING -> GNIP). Not a timing benchmark. */
+ * Server: OpenSSL s_server -rev, 1000 bytes per direction. */
 #include "test_tls_hybrid.h"
+#include "../tls13_lab/lab_application.h"
 #include "lab_trace.h"
+#include "lab_metrics.h"
+#include "lab_runtime.h"
 #include "uart_tls_io.h"
 #include "uart_tls_time.h"
 #include "lab_ca_der.h" /* Generated on the Mac, contains ONLY the public CA. */
+#include "signature_material.h"
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/ssl.h>
 #include <wolfssl/error-ssl.h>
@@ -55,8 +59,8 @@ static void copy_name(char* dst, unsigned int capacity, const char* src)
 int tls_hybrid_run(UART_HandleTypeDef* uart)
 {
     static const char name[] = "stm32-lab.local";
-    static const char request[] = "PING\n";
-    static const char expected[] = "GNIP\n";
+    #define request lab_application_request
+    #define expected lab_application_response
     WOLFSSL_CTX* ctx = NULL;
     WOLFSSL* ssl = NULL;
     char response[sizeof(expected) - 1];
@@ -83,29 +87,33 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     PHASE_NEXT(3);
     lab_trace_mark(LAB_EV_TIME_READY);
     tls_hybrid_stage = 2;
-    ret = wolfSSL_Init();
+    ret = lab_runtime_crypto_init();
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     initialized = 1;
     PHASE_NEXT(5);
     tls_hybrid_stage = 3;
-    ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    { LAB_SCOPE(scope, LAB_M_CTX_CREATE, 0, 65535u); ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method()); (void)LAB_RETURN(scope, ctx ? 0 : -1); }
     if (ctx == NULL) goto cleanup;
+    { LAB_SCOPE(context_scope, LAB_M_CTX_CONFIG, 0, 65535u);
+    (void)wolfSSL_CTX_set_session_cache_mode(ctx,WOLFSSL_SESS_CACHE_OFF);
+    (void)wolfSSL_CTX_no_ticket_TLSv13(ctx);
     wolfSSL_CTX_SetIORecv(ctx, uart_tls_io_recv);
     wolfSSL_CTX_SetIOSend(ctx, uart_tls_io_send);
     wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
     ret = wolfSSL_CTX_set_cipher_list(ctx, "TLS13-AES128-GCM-SHA256");
+    (void)LAB_RETURN(context_scope, ret); }
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     PHASE_NEXT(4);
     tls_hybrid_stage = 4;
     lab_trace_mark(LAB_EV_CA_LOAD_BEGIN);
-    ret = wolfSSL_CTX_load_verify_buffer(ctx, lab_ca_der,
-        (long)sizeof(lab_ca_der), WOLFSSL_FILETYPE_ASN1);
+    ret = lab_signature_load_ca(ctx, lab_ca_der, sizeof(lab_ca_der));
     lab_trace_mark(LAB_EV_CA_LOAD_END);
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     PHASE_NEXT(5);
     tls_hybrid_stage = 5;
-    ssl = wolfSSL_new(ctx);
+    { LAB_SCOPE(scope, LAB_M_SESSION_CREATE, 0, 65535u); ssl = wolfSSL_new(ctx); (void)LAB_RETURN(scope, ssl ? 0 : -1); }
     if (ssl == NULL) goto cleanup;
+    { LAB_SCOPE(session_scope, LAB_M_SESSION_CONFIG, 0, 65535u);
     wolfSSL_SetIOReadCtx(ssl, &lab_uart);
     wolfSSL_SetIOWriteCtx(ssl, &lab_uart);
     ret = wolfSSL_check_domain_name(ssl, name);
@@ -115,20 +123,25 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     ret = wolfSSL_set_groups(ssl, groups, 1);
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
-    ret = wolfSSL_UseKeyShare(ssl, WOLFSSL_SECP256R1MLKEM768);
+    { LAB_SCOPE(scope, LAB_M_EPHEMERAL_SETUP, 0, 65535u); ret = wolfSSL_UseKeyShare(ssl, WOLFSSL_SECP256R1MLKEM768); (void)LAB_RETURN(scope, ret); }
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     PHASE_NEXT(6);
     tls_hybrid_stage = 6;
+    (void)LAB_RETURN(session_scope, 0); }
     lab_trace_mark(LAB_EV_CONNECT_BEGIN);
     start = HAL_GetTick();
     for (;;) {
         if (expired(start)) { result = -11001; goto cleanup; }
         ret = wolfSSL_connect(ssl);
+        if (lab_runtime_attempt_expired()) { result=-11001; goto cleanup; }
         if (ret == WOLFSSL_SUCCESS) break;
         if (!retryable(ssl, ret)) goto cleanup;
     }
     tls_hybrid_handshake_ok = 1;
     lab_trace_mark(LAB_EV_CONNECT_END);
+    if(lab_trace_tx_drain(&lab_uart)){result=-11003;goto cleanup;}
+    if(lab_signature_check(ssl)){result=-16021;goto cleanup;}
+    if (wolfSSL_session_reused(ssl)) { tls_hybrid_handshake_ok=0;result=-13009;goto cleanup; }
     PHASE_NEXT(7);
     tls_hybrid_stage = 7;
     copy_name(tls_hybrid_group, sizeof(tls_hybrid_group), wolfSSL_get_curve_name(ssl));
@@ -152,31 +165,39 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     tls_hybrid_stage = 8;
     lab_trace_mark(LAB_EV_CHECKS_END);
     offset = 0; start = HAL_GetTick();
+    { LAB_SCOPE(app_scope, LAB_M_APP_SEND, 0, 65535u);
     while (offset < sizeof(request) - 1u) {
         if (expired(start)) { result = -11001; goto cleanup; }
         ret = wolfSSL_write(ssl, request + offset,
             (int)(sizeof(request) - 1u - offset));
         if (ret > 0) offset += (unsigned int)ret;
         else if (!retryable(ssl, ret)) goto cleanup;
+        LAB_BYTES(app_scope, offset);
     }
+    (void)LAB_RETURN(app_scope, 0); }
+    lab_trace_mark(LAB_EV_APP_SEND_END);
     PHASE_NEXT(9);
     tls_hybrid_stage = 9;
     offset = 0; start = HAL_GetTick();
+    { LAB_SCOPE(app_scope, LAB_M_APP_RECV, 0, 65535u);
     while (offset < sizeof(response)) {
         if (expired(start)) { result = -11001; goto cleanup; }
         ret = wolfSSL_read(ssl, response + offset,
             (int)(sizeof(response) - offset));
         if (ret > 0) offset += (unsigned int)ret;
         else if (!retryable(ssl, ret)) goto cleanup;
+        LAB_BYTES(app_scope, offset);
     }
     if (memcmp(response, expected, sizeof(response)) != 0) {
         result = -11002; goto cleanup;
     }
     tls_hybrid_application_ok = 1;
+    (void)LAB_RETURN(app_scope, 0); }
     lab_trace_mark(LAB_EV_APPLICATION_END);
     PHASE_NEXT(10);
     tls_hybrid_stage = 10;
     start = HAL_GetTick();
+    lab_trace_mark(LAB_EV_CLOSE_BEGIN);
     for (;;) {
         if (expired(start)) { result = -11001; goto cleanup; }
         ret = wolfSSL_shutdown(ssl);
@@ -184,21 +205,27 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
         if (ret != WOLFSSL_SHUTDOWN_NOT_DONE && !retryable(ssl, ret))
             goto cleanup;
     }
+    if (lab_runtime_attempt_expired()) { result=-11001; goto cleanup; }
     result = 0;
     tls_hybrid_error = 0;
     tls_hybrid_stage = 11;
+    lab_trace_mark(LAB_EV_CLOSE_END);
 cleanup:
+    lab_trace_finish_connect();
+    lab_runtime_handshake_finish();
     PHASE_NEXT(11);
     if (result == 0 && (lab_uart.rx_fault != 0 || lab_uart.overflow_count != 0)) {
         result = -13008; tls_hybrid_stage = 12;
     }
+    lab_trace_mark(LAB_EV_FREE_BEGIN);
     if (ssl != NULL) wolfSSL_free(ssl);
     if (ctx != NULL) wolfSSL_CTX_free(ctx);
-    if (initialized) (void)wolfSSL_Cleanup();
+    if (initialized) (void)lab_runtime_crypto_cleanup();
     if (io_started && uart_tls_io_stop(&lab_uart) != HAL_OK && result == 0) {
         result = -11003;
         tls_hybrid_stage = 12;
     }
+    lab_trace_mark(LAB_EV_FREE_END);
     tls_hybrid_result = result;
     tls_hybrid_passed = (result == 0);
     PHASE_FINISH();

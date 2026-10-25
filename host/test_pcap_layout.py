@@ -3,12 +3,66 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pcap_layout import index_legacy_pcaps, link_attempt_keylog
+from pcap_layout import capture_directory, campaign_attempt_id, index_legacy_pcaps, link_attempt_keylog
 
 
 class PcapLayoutTest(unittest.TestCase):
+    def test_analyzer_finds_phase_named_host_record_automatically(self):
+        from tls_pcap_analyzer import resolve_record_path
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cid = 'ab'*8
+            identity = campaign_attempt_id(cid, 2, 1)
+            directory = capture_directory(root/'artifacts', cid)
+            record = root/'artifacts/measurement'/('campaign-'+cid)/(identity+'-host.json')
+            record.parent.mkdir(parents=True)
+            record.write_text('{}')
+            with patch('tls_pcap_analyzer.ROOT', root):
+                self.assertEqual(resolve_record_path(directory/(identity+'.pcap'), None), record)
+
+    def test_campaign_directory_and_keylogs_stay_together(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            artifacts = Path(tmp)
+            keylog = artifacts / 'tls-secrets.keylog'
+            keylog.write_text('synthetic secret')
+            cid = 'ab'*8
+            directory = capture_directory(artifacts, cid)
+            self.assertEqual(directory, artifacts/'pcap'/('campaign-'+cid))
+            for index in range(1, 12):
+                identity = campaign_attempt_id(cid, index, 1)
+                (directory/(identity+'.pcap')).write_bytes(b'capture')
+                linked = link_attempt_keylog(artifacts, identity, keylog, campaign_id=cid)
+                self.assertEqual(linked.parent, directory)
+                self.assertEqual(linked.resolve(), keylog.resolve())
+            self.assertEqual(len(list(directory.glob('*.pcap'))), 11)
+            self.assertEqual(len(list(directory.glob('*-warmup-*.pcap'))), 1)
+            self.assertEqual(len(list(directory.glob('*-measured-*.pcap'))), 10)
+            self.assertFalse(list((artifacts/'pcap').glob('*.pcap')))
+
+    def test_phase_numbering_restarts_for_measured_attempts(self):
+        cid = 'cd'*8
+        self.assertTrue(campaign_attempt_id(cid, 1, 1).endswith('-warmup-0001'))
+        self.assertTrue(campaign_attempt_id(cid, 2, 1).endswith('-measured-0001'))
+        self.assertTrue(campaign_attempt_id(cid, 11, 1).endswith('-measured-0010'))
+        self.assertTrue(campaign_attempt_id(cid, 1, 0).endswith('-measured-0001'))
+        self.assertTrue(campaign_attempt_id(cid, 3, 3).endswith('-warmup-0003'))
+        self.assertTrue(campaign_attempt_id(cid, 4, 3).endswith('-measured-0001'))
+
+    def test_campaign_paths_reject_traversal_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            artifacts = Path(tmp)
+            for cid in ('../outside', '', 'ab/../../escape'):
+                with self.assertRaises(ValueError):
+                    capture_directory(artifacts, cid)
+            cid = 'ef'*8
+            capture_directory(artifacts)
+            (artifacts/'pcap'/('campaign-'+cid)).symlink_to(artifacts, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                capture_directory(artifacts, cid)
+
     def test_keylog_uses_attempt_name_and_rejects_collision(self):
         with tempfile.TemporaryDirectory() as tmp:
             artifacts = Path(tmp)

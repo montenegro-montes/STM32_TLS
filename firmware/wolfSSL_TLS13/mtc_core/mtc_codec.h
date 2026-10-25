@@ -4,11 +4,11 @@
 
 /* Bounded v3/SHA-256 laboratory profile, not a trust or TLS verifier. */
 #define MTC_CODEC_MAX_EXTENSIONS 512u
-#define MTC_CODEC_MAX_PROOF 8192u
+#define MTC_CODEC_MAX_PROOF 131072u
 #define MTC_CODEC_MAX_TBS 4096u
 #define MTC_CODEC_MAX_SIGNERS 8u
 #define MTC_CODEC_MAX_SIGNER_ID 64u
-#define MTC_CODEC_MAX_SIGNATURE 512u
+#define MTC_CODEC_MAX_SIGNATURE 50000u
 #define MTC_CODEC_MAX_DER_DEPTH 12u
 #define MTC_CODEC_MAX_DER_NODES 512u
 #define MTC_CODEC_MAX_X509_EXTENSIONS 32u
@@ -23,6 +23,8 @@
 #define MTC_CODEC_ERR_CRYPTO (-14208)
 
 typedef struct { const uint8_t *data; size_t len; } MtcSlice;
+void mtc_codec_set_extended_profile(unsigned enabled);
+unsigned mtc_codec_extended_profile(void);
 typedef struct { MtcSlice identity, signature; } MtcCosignature;
 typedef struct {
     MtcSlice extensions, inclusion;

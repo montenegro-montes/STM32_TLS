@@ -1,6 +1,11 @@
 #ifndef USER_SETTINGS_H
 #define USER_SETTINGS_H
 
+/* Build with -DLAB_TLS_METRICS=0 for the matched instrumentation overhead check. */
+#ifndef LAB_TLS_METRICS
+#define LAB_TLS_METRICS 1
+#endif
+
 /* STM32L4R5ZI-P - wolfSSL TLS 1.3 */
 
 /* Bare-metal platform */
@@ -23,7 +28,22 @@
 /* Disable unnecessary algorithms */
 #define NO_MD5
 #define NO_SHA
-#define NO_SHA512
+#define WOLFSSL_SHA512
+#define WOLFSSL_SHA384
+#define HAVE_ECC384
+#define HAVE_ECC521
+/* Server authentication verification; no PQ private keys/signing on the MCU. */
+#define WOLFSSL_HAVE_MLDSA
+#define WOLFSSL_MLDSA_NO_SIGN
+#define WOLFSSL_MLDSA_NO_MAKE_KEY
+#define WOLFSSL_MLDSA_VERIFY_SMALL_MEM
+#define WOLFSSL_HAVE_SLHDSA
+#define WOLFSSL_SLHDSA_SHA2
+#define WOLFSSL_SLHDSA_VERIFY_ONLY
+/* MTC standalone carries two SLH-DSA cosignatures in one credential. */
+#define MAX_CERT_WIRE_SZ 131072
+/* Three on-wire X.509 certificates can each carry an SLH-DSA-256f signature. */
+#define MAX_HANDSHAKE_SZ 196608
 #define NO_RSA
 #define NO_DH
 #define NO_DSA

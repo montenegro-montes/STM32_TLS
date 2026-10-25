@@ -19,7 +19,14 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /opt/stm32-lab
 
 COPY host/tls_verification_server.py /opt/stm32-lab/host/tls_verification_server.py
+COPY host/application_payload.py /opt/stm32-lab/host/application_payload.py
+COPY host/application_payload.py /opt/stm32-lab/docker/application_payload.py
 COPY docker/entrypoint.py /opt/stm32-lab/docker/entrypoint.py
+COPY host/signature_profiles.py /opt/stm32-lab/docker/signature_profiles.py
+COPY host/build_signature_fixtures.py host/signature_profiles.py host/signature_openssl.py /opt/stm32-lab/host/
+COPY host/build_x509_depths.py /opt/stm32-lab/host/build_x509_depths.py
+COPY host/verify_x509_depths.py /opt/stm32-lab/host/verify_x509_depths.py
+COPY docker/credential_tool.py /opt/stm32-lab/docker/credential_tool.py
 
 EXPOSE 4443
 

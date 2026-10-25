@@ -2,6 +2,7 @@
  * Boot/session IDs correlate traffic; they do NOT authenticate the UTC source.
  */
 #include "uart_tls_time.h"
+#include "lab_runtime.h"
 #include <string.h>
 extern RNG_HandleTypeDef hrng;
 volatile uint32_t lab_time_ready = 0, lab_time_epoch = 0;
@@ -10,6 +11,7 @@ static uint32_t time_tick;
 int uart_tls_time_sync(UartTlsIo* io)
 {
     uint32_t next_hello = HAL_GetTick();
+    uint32_t began = next_hello;
     uint8_t ack[16];
     lab_time_ready = lab_time_epoch = 0; io->session_ready = 0;
     for (unsigned int i = 0; i < 2; ++i) {
@@ -17,8 +19,10 @@ int uart_tls_time_sync(UartTlsIo* io)
         if (HAL_RNG_GenerateRandomNumber(&hrng, &word) != HAL_OK) return -11;
         memcpy(io->boot_id + i * 4u, &word, 4);
     }
-    /* Only the bootstrap waits indefinitely. TLS operations retain their bounds. */
+    /* Legacy bootstrap can wait; campaigns bound it with their attempt timeout. */
     for (;;) {
+        if (lab_runtime_timeout_ms() &&
+            (uint32_t)(HAL_GetTick() - began) >= lab_runtime_timeout_ms()) return -12;
         uint8_t type;
         uint16_t length;
         uint32_t now = HAL_GetTick();

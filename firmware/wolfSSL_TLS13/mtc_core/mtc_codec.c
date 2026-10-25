@@ -1,4 +1,7 @@
 #include "mtc_codec.h"
+static unsigned extended_profile;
+void mtc_codec_set_extended_profile(unsigned enabled){extended_profile=enabled?1u:0u;}
+unsigned mtc_codec_extended_profile(void){return extended_profile;}
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 #include <string.h>
@@ -69,7 +72,7 @@ int mtc_proof_parse(const uint8_t *wire, size_t len, MtcProofView *out)
     uint64_t alignment = 1;
     int result;
     if (wire == NULL || out == NULL) return MTC_CODEC_ERR_ARGUMENT;
-    if (len > MTC_CODEC_MAX_PROOF) return MTC_CODEC_ERR_LIMIT;
+    if (len > (extended_profile?MTC_CODEC_MAX_PROOF:8192u)) return MTC_CODEC_ERR_LIMIT;
     s.data = wire; s.len = len;
     if (!vector(&s, 2, &value.extensions)) return MTC_CODEC_ERR_WIRE;
     result = extensions_valid(value.extensions);
@@ -89,7 +92,7 @@ int mtc_proof_parse(const uint8_t *wire, size_t len, MtcProofView *out)
         if (!vector(&block, 1, &signature->identity) ||
             !vector(&block, 2, &signature->signature)) return MTC_CODEC_ERR_WIRE;
         if (signature->identity.len > MTC_CODEC_MAX_SIGNER_ID ||
-            signature->signature.len > MTC_CODEC_MAX_SIGNATURE) return MTC_CODEC_ERR_LIMIT;
+            signature->signature.len > (extended_profile?MTC_CODEC_MAX_SIGNATURE:512u)) return MTC_CODEC_ERR_LIMIT;
         if (!identifier_valid(signature->identity)) return MTC_CODEC_ERR_CANONICAL;
         if (previous.data != NULL &&
             (signature->identity.len < previous.len ||

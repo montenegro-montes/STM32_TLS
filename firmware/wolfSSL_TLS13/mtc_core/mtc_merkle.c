@@ -1,4 +1,5 @@
 #include "mtc_merkle.h"
+#include "lab_metrics.h"
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 #include <string.h>
@@ -7,10 +8,12 @@
 static int hash_parts(uint8_t prefix, const uint8_t *first, size_t first_len,
                       const uint8_t *second, size_t second_len, uint8_t out[32])
 {
+    LAB_SCOPE(lab_scope, LAB_M_MERKLE_HASH, prefix, 65535u);
+
     wc_Sha256 sha;
     uint8_t digest[32];
     int result = wc_InitSha256(&sha);
-    if (result != 0) return MTC_MERKLE_ERR_CRYPTO;
+    if (result != 0) return LAB_RETURN(lab_scope, (MTC_MERKLE_ERR_CRYPTO));
     result = wc_Sha256Update(&sha, &prefix, 1);
     if (result == 0 && first_len != 0)
         result = wc_Sha256Update(&sha, first, (word32)first_len);
@@ -18,9 +21,9 @@ static int hash_parts(uint8_t prefix, const uint8_t *first, size_t first_len,
         result = wc_Sha256Update(&sha, second, (word32)second_len);
     if (result == 0) result = wc_Sha256Final(&sha, digest);
     wc_Sha256Free(&sha);
-    if (result != 0) return MTC_MERKLE_ERR_CRYPTO;
+    if (result != 0) return LAB_RETURN(lab_scope, (MTC_MERKLE_ERR_CRYPTO));
     memcpy(out, digest, sizeof(digest));
-    return MTC_MERKLE_OK;
+    return LAB_RETURN(lab_scope, (MTC_MERKLE_OK));
 }
 
 int mtc_merkle_leaf_hash(const uint8_t *entry, size_t entry_len, uint8_t out[32])

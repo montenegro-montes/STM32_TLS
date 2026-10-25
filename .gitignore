@@ -6,6 +6,7 @@
 /firmware/wolfSSL_TLS13/.metadata/
 /docs/*-backup-path.txt
 /artifacts/
+/firmware/wolfSSL_TLS13/mtc_core/signature_fixture_profiles.h
 /docker/artifacts/
 /results/
 /backups/

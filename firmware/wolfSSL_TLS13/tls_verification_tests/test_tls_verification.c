@@ -4,9 +4,12 @@
  */
 #include "test_tls_verification.h"
 #include "lab_tls_client.h"
+#include "lab_trace.h"
+#include "lab_runtime.h"
 #include "uart_tls_io.h"
 #include "uart_tls_time.h"
 #include "lab_ca_der.h"
+#include "signature_material.h"
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/ssl.h>
@@ -92,13 +95,15 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
     if (tls_verify_time_result != 0) goto cleanup;
     PHASE_NEXT(3);
     tls_verify_stage = 2;
-    ret = wolfSSL_Init();
+    ret = lab_runtime_crypto_init();
     if (ret != WOLFSSL_SUCCESS) { tls_verify_actual_error = ret; goto cleanup; }
     initialized = 1;
     PHASE_NEXT(5);
     tls_verify_stage = 3;
     ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     if (ctx == NULL) goto cleanup;
+    (void)wolfSSL_CTX_set_session_cache_mode(ctx,WOLFSSL_SESS_CACHE_OFF);
+    (void)wolfSSL_CTX_no_ticket_TLSv13(ctx);
     wolfSSL_CTX_SetIORecv(ctx, uart_tls_io_recv);
     wolfSSL_CTX_SetIOSend(ctx, uart_tls_io_send);
     wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, NULL);
@@ -106,8 +111,7 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { tls_verify_actual_error = ret; goto cleanup; }
     PHASE_NEXT(4);
     tls_verify_stage = 4;
-    ret = wolfSSL_CTX_load_verify_buffer(ctx, lab_ca_der,
-        (long)sizeof(lab_ca_der), WOLFSSL_FILETYPE_ASN1);
+    ret = lab_signature_load_ca(ctx, lab_ca_der, sizeof(lab_ca_der));
     if (ret != WOLFSSL_SUCCESS) { tls_verify_actual_error = ret; goto cleanup; }
     PHASE_NEXT(5);
     tls_verify_stage = 5;
@@ -126,6 +130,7 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { tls_verify_actual_error = ret; goto cleanup; }
     PHASE_NEXT(6);
     tls_verify_stage = 6;
+    lab_trace_mark(LAB_EV_CONNECT_BEGIN);
     start = HAL_GetTick();
     for (;;) {
         if ((uint32_t)(HAL_GetTick() - start) >= 30000u ||
@@ -133,6 +138,7 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
             result = TV_TIMEOUT; goto cleanup;
         }
         ret = wolfSSL_connect(ssl);
+        if (lab_runtime_attempt_expired()) { result=TV_TIMEOUT; goto cleanup; }
         if (ret == WOLFSSL_SUCCESS) {
             tls_verify_handshake_ok = 1;
             tls_verify_actual_error = 0;
@@ -146,11 +152,12 @@ int test_tls_verification_run(UART_HandleTypeDef* uart)
         break;
     }
 cleanup:
+    lab_runtime_handshake_finish();
     PHASE_NEXT(11);
     if (lab_uart.rx_fault || lab_uart.overflow_count) result = TV_TRANSPORT_FAILURE;
     if (ssl != NULL) wolfSSL_free(ssl);
     if (ctx != NULL) wolfSSL_CTX_free(ctx);
-    if (initialized) (void)wolfSSL_Cleanup();
+    if (initialized) (void)lab_runtime_crypto_cleanup();
     if (io_started) {
         tls_verify_cleanup_error = (int)uart_tls_io_stop(&lab_uart);
         if (tls_verify_cleanup_error != (int)HAL_OK) result = TV_TRANSPORT_FAILURE;

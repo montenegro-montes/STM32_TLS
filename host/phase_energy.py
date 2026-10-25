@@ -19,15 +19,29 @@ PHASES = {
     'post_connect_checks': ('connect_end', 'checks_end'),
     'application_inclusive': ('checks_end', 'application_end'),
     'cleanup_inclusive': ('application_end', 'run_end'),
+    'negotiated_parameters_and_authentication_checks': ('connect_end', 'checks_end'),
+    'application_send_1000': ('checks_end', 'application_send_end'),
+    'application_receive_1000': ('application_send_end', 'application_end'),
+    'tls_close_inclusive': ('tls_close_begin', 'tls_close_end'),
+    'local_release_inclusive': ('local_free_begin', 'local_free_end'),
+    'handshake_return_to_uart_tx_complete': ('connect_end', 'uart_tx_drain_end'),
 }
 
 
-def phase_windows(record, metadata, duration):
+def phase_windows(record, metadata, duration, adjustment=None):
     sync = metadata.get('synchronization')
+    campaign_anchor = metadata.get('campaign_anchor')
     if metadata.get('trigger_mode', 'software') != 'hardware' or not isinstance(sync, dict):
         raise ValueError('Software acquisition has no physical phase origin')
     ack = record.get('runtime_selection_ack') or {}
-    if (sync.get('profile') != 'pf13-single-edge-v1' or sync.get('origin_event') != 'energy_sync' or
+    if campaign_anchor is not None:
+        if (campaign_anchor.get('profile') != 'campaign-gpio-cycle-origin-v1' or
+                not record.get('campaign_id') or record['campaign_id'] != metadata.get('campaign_id') or
+                campaign_anchor.get('ready_id') != record.get('runtime_ready_id') or
+                campaign_anchor.get('probe_attempt_id') != sync.get('attempt_id') or
+                campaign_anchor.get('ready_id') != sync.get('ready_id')):
+            raise ValueError('Campaign GPIO anchor does not match the attempt')
+    elif (sync.get('profile') != 'pf13-single-edge-v1' or sync.get('origin_event') != 'energy_sync' or
             sync.get('attempt_id') != record.get('attempt_id') or
             not sync.get('ready_id') or sync['ready_id'] != record.get('runtime_ready_id') or
             ack.get('attempt_id') != record.get('attempt_id') or
@@ -56,19 +70,33 @@ def phase_windows(record, metadata, duration):
         if name in points:
             raise ValueError('Ambiguous duplicate trace events')
         points[name] = point
-    if 'energy_sync' not in points:
+    if campaign_anchor is not None:
+        if campaign_anchor.get('core_clock_hz') != hz:
+            raise ValueError('MCU clock changed after the campaign anchor')
+        origin = campaign_anchor
+    elif 'energy_sync' not in points:
         raise ValueError('Firmware did not report the physical GPIO origin')
-    if not report['points'] or report['points'][0]['event'] != 'energy_sync':
+    elif not report['points'] or report['points'][0]['event'] != 'energy_sync':
         raise ValueError('GPIO origin must be the first reported trace event')
-    origin = points['energy_sync']
+    else:
+        origin = points['energy_sync']
     step = Decimal(1) / metadata['sample_rate_hz']
 
     def seconds(point):
         ticks = (point['target_tick_ms'] - origin['target_tick_ms']) & 0xffffffff
         cycles = (point['target_cycle32'] - origin['target_cycle32']) & 0xffffffff
+        if campaign_anchor is not None:
+            # Resolve 32-bit DWT wraps against the continuous HAL tick clock.
+            expected = Decimal(ticks) * hz / 1000
+            wraps = int(((expected - cycles) / (1 << 32)).to_integral_value())
+            if wraps < 0 or ticks > 24*60*60*1000:
+                raise ValueError('Invalid or excessively long campaign clock span')
+            cycles += wraps * (1 << 32)
         value = Decimal(cycles) / hz
         if abs(value - Decimal(ticks) / 1000) > Decimal('0.002'):
             raise ValueError('Cycle origin disagrees with tick span; clock/wrap cannot be resolved')
+        if adjustment is not None:
+            value = Decimal(str(adjustment['offset_s'])) + Decimal(str(adjustment['scale'])) * value
         return value
 
     windows, unavailable = {}, {}
@@ -83,6 +111,24 @@ def phase_windows(record, metadata, duration):
             unavailable[name] = dict(status='UNAVAILABLE', reason='Phase shorter than two sample intervals')
         else:
             windows[name] = (first, last)
+    details = record.get('client_metrics') or {}
+    if details.get('status') == 'AVAILABLE':
+        for span in details.get('spans', []):
+            name = span['operation'] + '@' + str(span['id']).zfill(4)
+            if span.get('measurement_kind')=='counter_snapshot':
+                unavailable[name]=dict(status='NOT_APPLICABLE',energy_j=None,
+                                       reason='Counter snapshot has no execution-energy window')
+                continue
+            if span.get('duration_ns') is None:
+                unavailable[name] = dict(status='UNAVAILABLE', reason='Missing or inconsistent cycle span', energy_j=None)
+                continue
+            first, last = seconds(span['start']), seconds(span['end'])
+            if first < 0 or last <= first or last > end_of_samples:
+                unavailable[name] = dict(status='UNAVAILABLE', reason='Operation outside capture span', energy_j=None)
+            elif last - first < 2 * step:
+                unavailable[name] = dict(status='UNAVAILABLE', reason='Insufficient resolution: shorter than two sample intervals', energy_j=None)
+            else:
+                windows[name] = (first, last)
     return windows, unavailable
 
 
@@ -92,15 +138,23 @@ def integrate_phase_windows(path, windows, rate, voltage):
     covered = {name: Decimal(0) for name in windows}
     step, reference = Decimal(1) / rate, Decimal(str(voltage))
     previous = None
+    previous_id = -1
+    ordered=sorted((start,end,name) for name,(start,end) in windows.items())
+    cursor=0;active={}
     with Path(path).open(newline='') as source:
         for index, row in enumerate(csv.DictReader(source)):
             current = Decimal(row['current_a'])
-            if not current.is_finite() or current < 0 or int(row['record_id']) != index:
+            record_id = int(row['record_id'])
+            if not current.is_finite() or current < 0 or record_id <= previous_id:
                 raise ValueError('Invalid sample stream during phase integration')
-            now = index * step
-            if previous is not None:
+            now = record_id * step
+            if previous is not None and record_id == previous_id + 1:
                 before, initial = previous
-                for name, (start, end) in windows.items():
+                while cursor<len(ordered) and ordered[cursor][0]<now:
+                    start,end,name=ordered[cursor];active[name]=(start,end);cursor+=1
+                for name, (start, end) in list(active.items()):
+                    if end<=before:
+                        del active[name];continue
                     left, right = max(before, start), min(now, end)
                     if right <= left:
                         continue
@@ -109,10 +163,15 @@ def integrate_phase_windows(path, windows, rate, voltage):
                     charge[name] += (left_current + right_current) * (right - left) / 2
                     covered[name] += right - left
             previous = (now, current)
+            previous_id = record_id
     result = {}
     for name, (start, end) in windows.items():
         if abs(covered[name] - (end - start)) > Decimal('1e-15'):
-            raise ValueError('Samples do not cover the full requested phase')
+            result[name] = dict(status='UNAVAILABLE', energy_j=None,
+                                start_offset_s=float(start), end_offset_s=float(end),
+                                duration_s=float(end-start),
+                                reason='Current samples do not cover this phase; no interpolation across gaps')
+            continue
         energy = charge[name] * reference
         result[name] = dict(status='ESTIMATED', start_offset_s=float(start),
                             end_offset_s=float(end), duration_s=float(end - start),

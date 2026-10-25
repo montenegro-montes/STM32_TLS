@@ -1,7 +1,10 @@
 /* Explicit laboratory-only provisioning; no embedded private key or old clock. */
 #include "mtc_network_fixture.h"
+#include "signature_material.h"
+#include "lab_runtime.h"
 int mtc_network_fixture_run(UART_HandleTypeDef *uart, MtcNetworkGroup group)
 {
+    if(lab_runtime_signature_selected)return lab_signature_mtc_run(uart,group,0);
     /* Explicit empty local revocation list, not global revocation assurance. */
     static const MtcCredentialPolicy policy={NULL,0};
     MtcNetworkConfig config;

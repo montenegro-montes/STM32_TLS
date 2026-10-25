@@ -188,6 +188,17 @@ class InstrumentProtocolTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decoder.feed('RecID 0')
 
+    def test_calibration_record_marker_preserves_gap_and_continues(self):
+        output = io.StringIO()
+        decoder = AsciiSamples(10000, 3.3, csv.writer(output))
+        decoder.feed('1000-06')
+        self.assertFalse(decoder.feed('RecID: 5 after Calib'))
+        decoder.feed('1000-06')
+        rows = list(csv.reader(io.StringIO(output.getvalue())))
+        self.assertEqual([r[0] for r in rows], ['0', '5'])
+        self.assertEqual(decoder.missing, 4)
+        self.assertEqual(decoder.count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

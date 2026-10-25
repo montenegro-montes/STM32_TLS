@@ -9,6 +9,7 @@
 #include "mtc_landmark_credential.h"
 #include "mtc_tls_port.h"
 #include "lab_trace.h"
+#include "mtc_signature.h"
 #include <string.h>
 static WOLFSSL *bound_ssl;
 static const MtcTlsConfig *bound_config;
@@ -182,6 +183,26 @@ int mtc_tls_process_peer_certs(WOLFSSL *ssl,byte *input,word32 *index,word32 siz
             bound_config->clock(bound_config->clock_argument),bound_config->policy,&workspace,&credential);
     if(ret)return failed(ret);
     lab_trace_mark(LAB_EV_PEER_KEY_BEGIN);
+    {int profile=mtc_spki_profile(credential.peer_spki);
+    if(profile>=3&&profile<=5){
+        static const int levels[]={2,3,5};
+        ret=AllocKey(ssl,DYNAMIC_TYPE_MLDSA,(void**)&ssl->peerMlDsaKey);
+        if(!ret)ret=wc_MlDsaKey_SetParams(ssl->peerMlDsaKey,levels[profile-3]);
+        if(!ret)ret=wc_MlDsaKey_PublicKeyDecode(ssl->peerMlDsaKey,credential.peer_spki.data,
+                                            (word32)credential.peer_spki.len,&key_index);
+        if(ret||key_index!=credential.peer_spki.len){
+            if(ssl->peerMlDsaKey)FreeKey(ssl,DYNAMIC_TYPE_MLDSA,(void**)&ssl->peerMlDsaKey);
+            ssl->peerMlDsaKeyPresent=0;return failed(MTC_TLS_ERR_KEY);}
+        ssl->peerMlDsaKeyPresent=1;
+    }else if(profile>=6){
+        ret=AllocKey(ssl,DYNAMIC_TYPE_SLHDSA,(void**)&ssl->peerSlhDsaKey);
+        if(!ret)ret=wc_SlhDsaKey_PublicKeyDecode(credential.peer_spki.data,&key_index,
+                                              ssl->peerSlhDsaKey,(word32)credential.peer_spki.len);
+        if(ret||key_index!=credential.peer_spki.len){
+            if(ssl->peerSlhDsaKey)FreeKey(ssl,DYNAMIC_TYPE_SLHDSA,(void**)&ssl->peerSlhDsaKey);
+            ssl->peerSlhDsaKeyPresent=0;return failed(MTC_TLS_ERR_KEY);}
+        ssl->peerSlhDsaKeyPresent=1;
+    }else{
     ret=AllocKey(ssl,DYNAMIC_TYPE_ECC,(void**)&ssl->peerEccDsaKey);
     if(!ret)ret=wc_EccPublicKeyDecode(credential.peer_spki.data,&key_index,
                                     ssl->peerEccDsaKey,(word32)credential.peer_spki.len);
@@ -189,10 +210,12 @@ int mtc_tls_process_peer_certs(WOLFSSL *ssl,byte *input,word32 *index,word32 siz
         if(ssl->peerEccDsaKey)FreeKey(ssl,DYNAMIC_TYPE_ECC,(void**)&ssl->peerEccDsaKey);
         ssl->peerEccDsaKeyPresent=0;return failed(MTC_TLS_ERR_KEY);
     }
+    ssl->peerEccDsaKeyPresent=1;
+    }}
     lab_trace_mark(LAB_EV_PEER_KEY_END);
     /* Do not set peerAuthGood or havePeerVerify. Native CertificateVerify must
      * verify with this imported key; native Finished must verify the transcript. */
-    ssl->peerEccDsaKeyPresent=1;ssl->options.havePeerCert=1;
+    ssl->options.havePeerCert=1;
 #if defined(OPENSSL_EXTRA) || defined(OPENSSL_EXTRA_X509_SMALL) || \
     defined(OPENSSL_ALL)
     /* Match the optional member declaration in the pinned internal.h. */

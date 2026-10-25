@@ -4,6 +4,7 @@ Raw input is authoritative. Sample time is record index / configured frequency;
 host timestamps do not locate TLS boundaries on the instrument clock.
 """
 import csv
+from decimal import Decimal
 import hashlib
 import json
 import math
@@ -23,13 +24,13 @@ def engineering_value(text):
     text = text.strip()
     match = re.fullmatch(r'(\d+)([+-]\d{1,2})', text)
     if match:
-        value = int(match[1]) * 10.0 ** int(match[2])
+        value = float(Decimal(match[1]).scaleb(int(match[2])))
     else:
         match = re.fullmatch(r'(\d+(?:\.\d+)?)([numkM]?)', text)
         if not match:
             raise ValueError('Unsupported instrument number: ' + text)
-        value = float(match[1]) * {'': 1, 'n': 1e-9, 'u': 1e-6,
-                                  'm': 1e-3, 'k': 1e3, 'M': 1e6}[match[2]]
+        value = float(Decimal(match[1]).scaleb({'': 0, 'n': -9, 'u': -6,
+                                               'm': -3, 'k': 3, 'M': 6}[match[2]]))
     if not math.isfinite(value):
         raise ValueError('Non-finite instrument number')
     return value
@@ -56,8 +57,9 @@ class AsciiSamples:
         if line == 'end':
             self.ended = True
             return False
-        if line.startswith('RecID '):
-            value = int(line[6:])
+        record_marker = re.fullmatch(r'RecID(?:\s+|:\s*)(\d+)(?: after Calib)?', line)
+        if record_marker:
+            value = int(record_marker.group(1))
             if value < self.next_id or value > 0xffffffff:
                 raise ValueError('Instrument record ID moved backwards')
             self.missing += value - self.next_id
@@ -82,7 +84,7 @@ class AsciiSamples:
 
 
 class STLinkCapture:
-    def __init__(self, directory, port, rate=10000, trigger_mode='software'):
+    def __init__(self, directory, port, rate=20000, trigger_mode='software'):
         if rate not in (1000, 2000, 5000, 10000, 20000):
             raise ValueError('ASCII capture rate must be 1000, 2000, 5000, 10000 or 20000 Hz')
         self.directory, self.port, self.rate = directory, port, rate
@@ -394,6 +396,7 @@ class STLinkCapture:
                     handle.close()
             decoder = self.decoder
             self.info.update(error=self.error, samples=decoder.count if decoder else 0,
+                             next_record_id=decoder.next_id if decoder else None,
                              missing_samples=decoder.missing if decoder else None,
                              end_received=bool(decoder and decoder.ended),
                              summary_received=bool(decoder and decoder.summary_done),

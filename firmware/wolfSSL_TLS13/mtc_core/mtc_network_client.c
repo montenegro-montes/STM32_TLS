@@ -1,10 +1,13 @@
 /* MTC TLS network client. */
 #include "mtc_network_client.h"
+#include "../tls13_lab/lab_application.h"
 #include "mtc_network_native.h"
 #include "mtc_tls_landmark.h"
 #include "uart_tls_io.h"
 #include "uart_tls_time.h"
 #include "lab_trace.h"
+#include "lab_metrics.h"
+#include "lab_runtime.h"
 #include <wolfssl/error-ssl.h>
 #include <string.h>
 #if !defined(WOLFSSL_TLS13) || defined(NO_CERTS) || defined(NO_ASN_TIME)
@@ -109,7 +112,8 @@ static void reset_evidence(void)
 static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
     const MtcLandmarkProvision *provision, const uint8_t *mts1, size_t mts1_len)
 {
-    static const char request[]="PING\n", expected[]="GNIP\n";
+    #define request lab_application_request
+    #define expected lab_application_response
     WOLFSSL_CTX *ctx=NULL;
     WOLFSSL *ssl=NULL;
     MtcNetworkNativeStatus native;
@@ -149,12 +153,12 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
     timed_stage(1);
     if (uart_tls_io_start(&lab_uart,uart)!=HAL_OK) { result=MTC_NETWORK_ERR_UART; goto finish; }
     io_started=1; timed_stage(2);
-    /* Existing bootstrap uses live host UTC and can wait indefinitely for TIME. */
+    /* Existing live-UTC bootstrap; the campaign dispatcher supplies its timeout. */
     mtc_net_time_result=uart_tls_time_sync(&lab_uart);
     if (mtc_net_time_result || !current_clock(NULL)) { result=MTC_NETWORK_ERR_UART; goto finish; }
     timed_stage(3);
     lab_trace_mark(LAB_EV_TIME_READY);
-    ret=wolfSSL_Init();
+    ret=lab_runtime_crypto_init();
     if (ret!=WOLFSSL_SUCCESS) { mtc_net_native_error=ret; goto finish; }
     initialized=1; timed_stage(4);
     lab_trace_mark(LAB_EV_AUTHORITY_BEGIN);
@@ -173,23 +177,28 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
         if(mtc_net_landmark_store_result){result=mtc_net_landmark_store_result;goto finish;}
     }
     timed_stage(5);
-    ctx=wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    { LAB_SCOPE(scope, LAB_M_CTX_CREATE, 0, 65535u); ctx=wolfSSL_CTX_new(wolfTLSv1_3_client_method()); (void)LAB_RETURN(scope, ctx ? 0 : -1); }
     if (!ctx) goto finish;
+    { LAB_SCOPE(context_scope, LAB_M_CTX_CONFIG, 0, 65535u);
+    (void)wolfSSL_CTX_set_session_cache_mode(ctx,WOLFSSL_SESS_CACHE_OFF);
+    (void)wolfSSL_CTX_no_ticket_TLSv13(ctx);
     wolfSSL_CTX_SetIORecv(ctx,uart_tls_io_recv); wolfSSL_CTX_SetIOSend(ctx,uart_tls_io_send);
     wolfSSL_CTX_set_verify(ctx,WOLFSSL_VERIFY_PEER,NULL);
     ret=wolfSSL_CTX_set_cipher_list(ctx,"TLS13-AES128-GCM-SHA256");
+    (void)LAB_RETURN(context_scope, ret); }
     if (ret!=WOLFSSL_SUCCESS) { mtc_net_native_error=ret; goto finish; }
     /* Preserve native verification policy too; only the conventional pinned
      * representation root is loaded here, not the special MTC CA certificate. */
     ret=wolfSSL_CTX_load_verify_buffer(ctx,config->representation_root.data,
         (long)config->representation_root.len,WOLFSSL_FILETYPE_ASN1);
     if (ret!=WOLFSSL_SUCCESS) { mtc_net_native_error=ret; goto finish; }
-    ssl=wolfSSL_new(ctx); if (!ssl) goto finish;
+    { LAB_SCOPE(scope, LAB_M_SESSION_CREATE, 0, 65535u); ssl=wolfSSL_new(ctx); (void)LAB_RETURN(scope, ssl ? 0 : -1); } if (!ssl) goto finish;
+    { LAB_SCOPE(session_scope, LAB_M_SESSION_CONFIG, 0, 65535u);
     wolfSSL_SetIOReadCtx(ssl,&lab_uart); wolfSSL_SetIOWriteCtx(ssl,&lab_uart);
     ret=wolfSSL_check_domain_name(ssl,dns);
     if (ret==WOLFSSL_SUCCESS) ret=wolfSSL_UseSNI(ssl,WOLFSSL_SNI_HOST_NAME,dns,(unsigned short)config->expected_dns_len);
     if (ret==WOLFSSL_SUCCESS) ret=wolfSSL_set_groups(ssl,&group,1);
-    if (ret==WOLFSSL_SUCCESS) ret=wolfSSL_UseKeyShare(ssl,(word16)group);
+    if (ret==WOLFSSL_SUCCESS) { LAB_SCOPE(scope, LAB_M_EPHEMERAL_SETUP, 0, 65535u); ret=wolfSSL_UseKeyShare(ssl,(word16)group); (void)LAB_RETURN(scope, ret); }
     if (ret!=WOLFSSL_SUCCESS) { mtc_net_native_error=ret; goto finish; }
     binding.authority=&authority; binding.policy=config->policy;
     binding.expected_dns=dns; binding.expected_dns_len=config->expected_dns_len;
@@ -198,14 +207,18 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
                   mtc_tls_bind(ssl,&binding);
     if (ret) { mtc_net_adapter_result=ret; result=ret; goto finish; }
     bound=1; timed_stage(6); start=HAL_GetTick();
+    (void)LAB_RETURN(session_scope, 0); }
     lab_trace_mark(LAB_EV_CONNECT_BEGIN);
     for (;;) {
         if (expired(start,config->phase_timeout_ms)) { result=MTC_NETWORK_ERR_TIMEOUT; goto finish; }
         ret=wolfSSL_connect(ssl);
+        if(lab_runtime_attempt_expired()){result=MTC_NETWORK_ERR_TIMEOUT;goto finish;}
         if (ret==WOLFSSL_SUCCESS) break;
         if (!retryable(ssl,ret)) goto finish;
     }
     lab_trace_mark(LAB_EV_CONNECT_END);
+    if(lab_trace_tx_drain(&lab_uart)){result=MTC_NETWORK_ERR_UART;goto finish;}
+    if(lab_signature_check(ssl)){result=-16021;goto finish;}
     timed_stage(7); observe(ssl,bound);
     copy_text(mtc_net_version,sizeof(mtc_net_version),wolfSSL_get_version(ssl));
     copy_text(mtc_net_cipher,sizeof(mtc_net_cipher),wolfSSL_get_cipher(ssl));
@@ -223,31 +236,43 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
     mtc_net_group_ok=1;
     timed_stage(8); offset=0; start=HAL_GetTick();
     lab_trace_mark(LAB_EV_CHECKS_END);
+    { LAB_SCOPE(app_scope, LAB_M_APP_SEND, 0, 65535u);
     while (offset<sizeof(request)-1) {
         if (expired(start,config->phase_timeout_ms)) { result=MTC_NETWORK_ERR_TIMEOUT; goto finish; }
         ret=wolfSSL_write(ssl,request+offset,(int)(sizeof(request)-1-offset));
         if (ret>0) offset+=(unsigned)ret;
         else if (!retryable(ssl,ret)) goto finish;
+        LAB_BYTES(app_scope, offset);
     }
+    (void)LAB_RETURN(app_scope, 0); }
+    lab_trace_mark(LAB_EV_APP_SEND_END);
     timed_stage(9); offset=0; start=HAL_GetTick();
+    { LAB_SCOPE(app_scope, LAB_M_APP_RECV, 0, 65535u);
     while (offset<sizeof(response)) {
         if (expired(start,config->phase_timeout_ms)) { result=MTC_NETWORK_ERR_TIMEOUT; goto finish; }
         ret=wolfSSL_read(ssl,response+offset,(int)(sizeof(response)-offset));
         if (ret>0) offset+=(unsigned)ret;
         else if (!retryable(ssl,ret)) goto finish;
+        LAB_BYTES(app_scope, offset);
     }
     if (memcmp(response,expected,sizeof(response))) { result=MTC_NETWORK_ERR_APPLICATION; goto finish; }
     mtc_net_application_ok=1;
+    (void)LAB_RETURN(app_scope, 0); }
     lab_trace_mark(LAB_EV_APPLICATION_END);
     timed_stage(10); start=HAL_GetTick();
+    lab_trace_mark(LAB_EV_CLOSE_BEGIN);
     for (;;) {
         if (expired(start,config->phase_timeout_ms)) { result=MTC_NETWORK_ERR_TIMEOUT; goto finish; }
         ret=wolfSSL_shutdown(ssl);
         if (ret==WOLFSSL_SUCCESS) break;
         if (ret!=WOLFSSL_SHUTDOWN_NOT_DONE && !retryable(ssl,ret)) goto finish;
     }
+    if(lab_runtime_attempt_expired()){result=MTC_NETWORK_ERR_TIMEOUT;goto finish;}
     mtc_net_close_ok=1; result=0;
+    lab_trace_mark(LAB_EV_CLOSE_END);
 finish:
+    lab_trace_finish_connect();
+    lab_runtime_handshake_finish();
     if (result) mtc_net_failure_stage=mtc_net_stage;
     {
         uint32_t previous_stage=mtc_net_stage;
@@ -263,13 +288,15 @@ finish:
         }
     }
     if (bound && mtc_tls_unbind(ssl)!=0) cleanup=MTC_NETWORK_ERR_CLEANUP;
+    lab_trace_mark(LAB_EV_FREE_BEGIN);
     if (ssl) wolfSSL_free(ssl);
     if (ctx) wolfSSL_CTX_free(ctx);
-    if (initialized && wolfSSL_Cleanup()!=WOLFSSL_SUCCESS) cleanup=MTC_NETWORK_ERR_CLEANUP;
+    if (initialized && lab_runtime_crypto_cleanup()!=WOLFSSL_SUCCESS) cleanup=MTC_NETWORK_ERR_CLEANUP;
     if (io_started && uart_tls_io_stop(&lab_uart)!=HAL_OK) cleanup=MTC_NETWORK_ERR_CLEANUP;
     memset(&authority,0,sizeof(authority)); memset(&auth_work,0,sizeof(auth_work));
     memset(&landmark_store,0,sizeof(landmark_store));
     memset(&binding,0,sizeof(binding)); memset(dns,0,sizeof(dns));
+    lab_trace_mark(LAB_EV_FREE_END);
     mtc_net_cleanup_result=cleanup; mtc_net_cleanup_ok=cleanup==0;
     if (!result && cleanup) { result=cleanup; mtc_net_failure_stage=11; }
     if (!result && !(mtc_net_handshake_ok && mtc_net_credential_ok && mtc_net_group_ok &&

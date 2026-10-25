@@ -1,4 +1,5 @@
 #include "mtc_credential_internal.h"
+#include "mtc_signature.h"
 #include "lab_trace.h"
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/ecc.h>
@@ -148,6 +149,9 @@ static int peer_key_valid(MtcSlice input)
 {
     Value sequence,algorithm,key;MtcSlice s=input;ecc_key public_key;WC_RNG rng;
     int r,ready=0;
+    if(mtc_codec_extended_profile()&&mtc_spki_profile(input)>0) {
+        MtcSlice empty={NULL,0};return mtc_signature_verify(input,empty,empty,1)==0;
+    }
     if(!tagged(&s,0x30,&sequence)||s.len)return 0;
     s=sequence.body;
     if(!tagged(&s,0x30,&algorithm)||!bytes(algorithm.raw,p256_algorithm,sizeof(p256_algorithm))||
@@ -182,7 +186,7 @@ int mtc_credential_prepare_unverified(const MtcAuthority *authority,
     MtcVerifiedCredential candidate;MtcProofView proof;size_t written,i;int r;
     if(out)memset(out,0,sizeof(*out));
     if(!authority||!certificate||!expected_dns||!policy||!workspace||!out)return MTC_CRED_ERR_ARGUMENT;
-    if(certificate_len>MTC_CRED_MAX_CERT)return MTC_CRED_ERR_LIMIT;
+    if(certificate_len>(mtc_codec_extended_profile()?MTC_CRED_MAX_CERT:16384u))return MTC_CRED_ERR_LIMIT;
     if(!dns_valid((const uint8_t *)expected_dns,expected_dns_len))return MTC_CRED_ERR_ARGUMENT;
     r=policy_valid(policy);if(r)return r;
     if(!authority->authenticated||now<authority->valid_from||now>authority->valid_until)return MTC_CRED_ERR_AUTHORITY;

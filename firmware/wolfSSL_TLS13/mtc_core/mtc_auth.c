@@ -1,4 +1,6 @@
 #include "mtc_auth.h"
+#include "lab_metrics.h"
+#include "mtc_signature.h"
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/ecc.h>
 #include <wolfssl/wolfcrypt/random.h>
@@ -8,7 +10,7 @@
 #define AUTHENTICATED UINT32_C(0x4d544341)
 typedef struct { MtcSlice raw, body; uint8_t tag; } Value;
 typedef struct {
-    MtcSlice tbs, signature, issuer, subject, validity, spki, extensions;
+    MtcSlice tbs, signature, signature_algorithm, issuer, subject, validity, spki, extensions;
 } Certificate;
 static const uint8_t ecdsa_sha256[] = {0x30,0x0a,0x06,0x08,0x2a,0x86,0x48,0xce,0x3d,0x04,0x03,0x02};
 static const uint8_t p256_algorithm[] = {0x30,0x13,0x06,0x07,0x2a,0x86,0x48,0xce,0x3d,0x02,0x01,0x06,0x08,0x2a,0x86,0x48,0xce,0x3d,0x03,0x01,0x07};
@@ -38,12 +40,14 @@ static int equal(MtcSlice a,MtcSlice b){return a.len==b.len&&memcmp(a.data,b.dat
 static int bytes(MtcSlice a,const uint8_t *b,size_t n){return a.len==n&&memcmp(a.data,b,n)==0;}
 static int hash(MtcSlice input,uint8_t out[32])
 {
+    LAB_SCOPE(lab_scope, LAB_M_MTC_AUTH_HASH, 0, 65535u);
+
     wc_Sha256 sha;int r=wc_InitSha256(&sha);
-    if(r)return MTC_AUTH_ERR_CRYPTO;
+    if(r)return LAB_RETURN(lab_scope, (MTC_AUTH_ERR_CRYPTO));
     r=wc_Sha256Update(&sha,input.data,(word32)input.len);
     if(!r)r=wc_Sha256Final(&sha,out);
     wc_Sha256Free(&sha);
-    return r?MTC_AUTH_ERR_CRYPTO:0;
+    return LAB_RETURN(lab_scope, (r?MTC_AUTH_ERR_CRYPTO:0));
 }
 static int identifier(MtcSlice text,char output[MTC_AUTH_MAX_ID_TEXT],uint8_t binary[64],size_t *length)
 {
@@ -72,7 +76,7 @@ static int config_parse(MtcSlice wire,MtcAuthority *out)
        !number(&wire,2,&count)||count!=2)return 0;
     for(i=0;i<2;++i){MtcTrustedSigner *s=&out->signers[i];
         if(!vector(&wire,1,&id)||!identifier(id,s->text,s->binary,&s->binary_len)||
-           !vector(&wire,3,&s->spki)||!s->spki.len||s->spki.len>256)return 0;
+           !vector(&wire,3,&s->spki)||!s->spki.len||s->spki.len>(mtc_codec_extended_profile()?4096u:256u))return 0;
     }
     if(!number(&wire,2,&out->log_number)||!number(&wire,8,&out->min_serial)||
        !number(&wire,8,&out->max_serial)||wire.len||!out->log_number||
@@ -103,9 +107,13 @@ static int signature_der(MtcSlice input)
 }
 static int ecc_verify(MtcSlice spki,MtcSlice message,MtcSlice signature,int check_only)
 {
+    LAB_SCOPE(lab_scope, LAB_M_MTC_SIGNATURE, check_only, 65535u);
+
     ecc_key key;WC_RNG rng;MtcSlice point;uint8_t digest[32];int r,valid=0,kr=0,rr=0;
-    if(!spki_point(spki,&point)||(!check_only&&!signature_der(signature)))return MTC_AUTH_ERR_FORMAT;
-    r=wc_InitRng(&rng);if(r)return MTC_AUTH_ERR_CRYPTO;rr=1;
+    if(mtc_spki_profile(spki)>0)
+        return LAB_RETURN(lab_scope, (mtc_signature_verify(spki,message,signature,check_only)?MTC_AUTH_ERR_SIGNATURE:0));
+    if(!spki_point(spki,&point)||(!check_only&&!signature_der(signature)))return LAB_RETURN(lab_scope, (MTC_AUTH_ERR_FORMAT));
+    r=wc_InitRng(&rng);if(r)return LAB_RETURN(lab_scope, (MTC_AUTH_ERR_CRYPTO));rr=1;
     r=wc_ecc_init(&key);if(r)goto end;kr=1;
     r=wc_ecc_import_x963_ex(point.data,(word32)point.len,&key,ECC_SECP256R1);
     if(!r)r=wc_ecc_set_rng(&key,&rng);
@@ -114,8 +122,8 @@ static int ecc_verify(MtcSlice spki,MtcSlice message,MtcSlice signature,int chec
 end:
     if(kr){int f=wc_ecc_free(&key);if(!r)r=f;}
     if(rr){int f=wc_FreeRng(&rng);if(!r)r=f;}
-    if(r)return MTC_AUTH_ERR_CRYPTO;
-    return check_only||valid==1?0:MTC_AUTH_ERR_SIGNATURE;
+    if(r)return LAB_RETURN(lab_scope, (MTC_AUTH_ERR_CRYPTO));
+    return LAB_RETURN(lab_scope, (check_only||valid==1?0:MTC_AUTH_ERR_SIGNATURE));
 }
 static int certificate_parse(MtcSlice wire,MtcAuthWorkspace *workspace,Certificate *out)
 {
@@ -124,7 +132,8 @@ static int certificate_parse(MtcSlice wire,MtcAuthWorkspace *workspace,Certifica
     if(!tagged(&rest,0x30,&outer)||rest.len)return 0;
     rest=outer.body;
     if(!tagged(&rest,0x30,&tbs)||!tagged(&rest,0x30,&algorithm)||
-       !bytes(algorithm.raw,ecdsa_sha256,sizeof(ecdsa_sha256))||!tagged(&rest,3,&signature)||
+       (mtc_codec_extended_profile()?mtc_signature_algorithm_profile(algorithm.raw)<0:
+        !bytes(algorithm.raw,ecdsa_sha256,sizeof(ecdsa_sha256)))||!tagged(&rest,3,&signature)||
        rest.len||signature.body.len<2||signature.body.data[0]!=0)return 0;
     if(mtc_log_entry_from_tbs(tbs.raw.data,tbs.raw.len,NULL,0,workspace->codec_scratch,
                               sizeof(workspace->codec_scratch),&written))return 0;
@@ -132,7 +141,8 @@ static int certificate_parse(MtcSlice wire,MtcAuthWorkspace *workspace,Certifica
     if(!tagged(&rest,0xa0,&v)||!tagged(&rest,2,&v)||!tagged(&rest,0x30,&v)||
        !equal(v.raw,algorithm.raw)||!tagged(&rest,0x30,&issuer)||!tagged(&rest,0x30,&validity)||
        !tagged(&rest,0x30,&subject)||!tagged(&rest,0x30,&spki)||!tagged(&rest,0xa3,&v)||rest.len)return 0;
-    out->tbs=tbs.raw;out->issuer=issuer.raw;out->subject=subject.raw;out->validity=validity.body;
+    out->tbs=tbs.raw;out->signature_algorithm=algorithm.raw;
+    out->issuer=issuer.raw;out->subject=subject.raw;out->validity=validity.body;
     out->spki=spki.raw;out->extensions=v.body;out->signature.data=signature.body.data+1;out->signature.len=signature.body.len-1;
     return 1;
 }
@@ -206,7 +216,7 @@ static int extensions(Certificate *cert,int is_ca,MtcAuthority *authority)
             body=octets.body;
             if(!tagged(&body,0x30,&v)||body.len)return 0;
             body=v.body;
-            if(!tagged(&body,0x30,&v)||!bytes(v.raw,ecdsa_sha256,sizeof(ecdsa_sha256))||
+            if(!tagged(&body,0x30,&v)||mtc_signature_algorithm_profile(v.raw)!=mtc_spki_profile(authority->signers[0].spki)||
                !der(&body,&min)||!der(&body,&max)||body.len||!positive_u64(min,&minimum)||
                !positive_u64(max,&maximum)||minimum!=authority->min_serial||maximum!=authority->max_serial)return 0;
             found|=4;
@@ -226,7 +236,9 @@ int mtc_authority_authenticate(const uint8_t *root,size_t root_len,const uint8_t
     uint8_t digest[32];int r;uint64_t rfirst,rlast,cfirst,clast;MtcSlice empty={NULL,0};
     if(out)memset(out,0,sizeof(*out));
     if(!root||!ca||!config||!pins||!workspace||!out)return MTC_AUTH_ERR_ARGUMENT;
-    if(root_len>MTC_AUTH_MAX_CERT||ca_len>MTC_AUTH_MAX_CERT||config_len>MTC_AUTH_MAX_CONFIG)return MTC_AUTH_ERR_LIMIT;
+    if(root_len>(mtc_codec_extended_profile()?MTC_AUTH_MAX_CERT:8192u)||
+       ca_len>(mtc_codec_extended_profile()?MTC_AUTH_MAX_CERT:8192u)||
+       config_len>(mtc_codec_extended_profile()?MTC_AUTH_MAX_CONFIG:2048u))return MTC_AUTH_ERR_LIMIT;
     r=hash(root_wire,digest);if(r)return r;if(memcmp(digest,pins->root_sha256,32))return MTC_AUTH_ERR_PIN;
     r=hash(cfg,digest);if(r)return r;if(memcmp(digest,pins->authority_sha256,32))return MTC_AUTH_ERR_PIN;
     memset(&candidate,0,sizeof(candidate));
@@ -237,6 +249,8 @@ int mtc_authority_authenticate(const uint8_t *root,size_t root_len,const uint8_t
        !ca_name(ca_cert.subject,&candidate)||!equal(ca_cert.spki,candidate.signers[0].spki))return MTC_AUTH_ERR_POLICY;
     if(!dates(&root_cert,now,&rfirst,&rlast)||!dates(&ca_cert,now,&cfirst,&clast))return MTC_AUTH_ERR_DATE;
     candidate.valid_from=rfirst>cfirst?rfirst:cfirst;candidate.valid_until=rlast<clast?rlast:clast;
+    if(mtc_signature_algorithm_profile(root_cert.signature_algorithm)!=mtc_spki_profile(root_cert.spki)||
+       mtc_signature_algorithm_profile(ca_cert.signature_algorithm)!=mtc_spki_profile(root_cert.spki))return MTC_AUTH_ERR_POLICY;
     r=ecc_verify(root_cert.spki,root_cert.tbs,root_cert.signature,0);if(r)return r;
     r=ecc_verify(root_cert.spki,ca_cert.tbs,ca_cert.signature,0);if(r)return r;
     r=ecc_verify(candidate.signers[0].spki,empty,empty,1);if(r)return r;

@@ -22,6 +22,8 @@ import time
 from session_control import SessionControl
 from evidence import Evidence, stamp
 from uart_frames import HELLO, TIME, ACK, DATA, REPORT, Decoder, encode, parse_report
+from client_metrics import METRICS, parse_metrics
+import campaign_protocol as cp
 from runtime_control import (READY, SELECT, SELECT_ACK, VERSION, RuntimeControl,
                              SYNC_PROBE, SYNC_PROBE_ACK, SYNC_CAPABILITY)
 
@@ -45,6 +47,8 @@ def run_port(args, serial, evidence):
     runtime_nonce = selection = None
     selection_confirmed = False
     pending_probe = None
+    campaign_request = campaign_state = pending_go = None
+    next_index = 0
     tcp = None
     boot = session = time_packet = None
     attempt_id = None
@@ -96,6 +100,31 @@ def run_port(args, serial, evidence):
         if count != len(packet):
             raise OSError('Incomplete UART frame write')
 
+    def write_uplink():
+        nonlocal uplink
+        try:
+            begin = stamp()
+            count = tcp.send(queued)
+            end = stamp()
+        except BlockingIOError:
+            return
+        if count == 0:
+            raise ConnectionError('TCP write returned zero')
+        evidence.data('tcp_tx', bytes(queued[:count]), begin, end, **context())
+        del queued[:count]
+        uplink += count
+
+    def drain_uplink():
+        # Control frames can share one UART read with the last TLS alert. Do not
+        # discard queued TLS bytes when NEXT/DONE closes the completed socket.
+        deadline = time.monotonic() + 1
+        while tcp is not None and queued:
+            if time.monotonic() >= deadline:
+                raise ConnectionError('Timed out draining final TLS bytes before campaign transition')
+            _, writable, _ = select.select([], [tcp], [], 0.05)
+            if writable:
+                write_uplink()
+
     with ser:
         # pyserial's advisory lock excludes cooperating clients. Kernel
         # exclusivity additionally rejects ordinary competing opens on macOS.
@@ -123,6 +152,8 @@ def run_port(args, serial, evidence):
                             close_tcp('runtime reset announcement')
                             runtime_nonce, selection = payload[:8], None
                             pending_probe = None
+                            campaign_request = campaign_state = pending_go = None
+                            next_index = 0
                             selection_confirmed = False
                             boot = session = time_packet = None
                             attempt_id = ack_deadline = None
@@ -131,6 +162,68 @@ def run_port(args, serial, evidence):
                             event('runtime_ready', ready_id=runtime_nonce.hex(),
                                   capabilities=int.from_bytes(payload[9:11], 'big'),
                                   energy_marker=bool(payload[11]))
+                    elif kind == cp.ACK:
+                        if (campaign_request is None or state != 'WAIT_CAMPAIGN_ACK' or
+                                payload != bytes.fromhex(campaign_request['payload'])):
+                            event('campaign_rejected', reason='Unmatched campaign ACK')
+                            continue
+                        campaign_state = campaign_request['campaign']
+                        next_index = 0
+                        state = 'WAIT_CAMPAIGN_NEXT'
+                        event('campaign_ack', campaign_id=campaign_state['campaign_id'],
+                              ready_id=runtime_nonce.hex())
+                    elif kind == cp.NEXT:
+                        if campaign_state is None or payload != cp.next_payload(
+                                campaign_state['campaign_id'], next_index, campaign_state['warmups']):
+                            event('campaign_rejected', reason='Unmatched campaign NEXT')
+                            continue
+                        if state not in ('WAIT_CAMPAIGN_GO', 'WAIT_CAMPAIGN_GO_ACK'):
+                            drain_uplink()
+                            close_tcp('campaign attempt completed')
+                            boot = session = time_packet = None
+                            attempt_id = ack_deadline = None
+                            selection_confirmed = False
+                            uplink = downlink = 0
+                            state = 'WAIT_CAMPAIGN_GO'
+                            event('campaign_next', campaign_id=campaign_state['campaign_id'], index=next_index,
+                                  phase='warmup' if next_index < campaign_state['warmups'] else 'measured')
+                    elif kind == cp.GO_ACK:
+                        if (pending_go is None or state != 'WAIT_CAMPAIGN_GO_ACK' or
+                                payload != bytes.fromhex(pending_go['payload'])):
+                            event('campaign_rejected', reason='Unmatched campaign GO ACK')
+                            continue
+                        selection_confirmed = True
+                        state = 'WAIT_BOOT'
+                        event('runtime_selected', ready_id=runtime_nonce.hex(),
+                              choice=campaign_state['choice'], attempt_id=pending_go['attempt_id'],
+                              hardware_trigger=False, campaign_id=campaign_state['campaign_id'], index=next_index)
+                    elif kind == cp.RESULT:
+                        try:
+                            row = cp.parse_result(payload)
+                            if (campaign_state is None or pending_go is None or
+                                    row['campaign_id'] != campaign_state['campaign_id'] or
+                                    row['index'] != next_index or row['scenario_choice'] != campaign_state['choice'] or
+                                    row['phase'] != ('warmup' if next_index < campaign_state['warmups'] else 'measured')):
+                                raise ValueError('Campaign result association mismatch')
+                            event('campaign_result', attempt_id=pending_go['attempt_id'], result=row)
+                            next_index += 1
+                            pending_go = None
+                        except ValueError as exc:
+                            event('campaign_rejected', reason=str(exc))
+                    elif kind == cp.DONE:
+                        try:
+                            done = cp.parse_done(payload)
+                            if campaign_state is None or done['campaign_id'] != campaign_state['campaign_id']:
+                                raise ValueError('Campaign DONE association mismatch')
+                            drain_uplink()
+                            close_tcp('campaign DONE')
+                            state = 'WAIT_SELECTION'
+                            event('campaign_done', summary=done)
+                        except ValueError as exc:
+                            event('campaign_rejected', reason=str(exc))
+                    elif kind == cp.REJECT:
+                        if len(payload) == 9:
+                            event('campaign_rejected', campaign_id=payload[:8].hex(), reason_code=payload[8])
                     elif kind == SELECT_ACK:
                         if (runtime is None or state != 'WAIT_SELECT_ACK' or selection is None or
                                 payload != (runtime_nonce + bytes((VERSION, selection['choice'])) +
@@ -143,12 +236,25 @@ def run_port(args, serial, evidence):
                               choice=selection['choice'], attempt_id=selection['attempt_id'],
                               hardware_trigger=selection.get('hardware_trigger', False))
                     elif kind == SYNC_PROBE_ACK:
+                        calibration = bool(pending_probe and pending_probe.get('calibration'))
+                        version = 2 if calibration else VERSION
                         if (pending_probe is None or state != 'WAIT_SELECTION' or
-                                payload != runtime_nonce + bytes((VERSION,))):
+                                len(payload) not in ((122,) if calibration else (9,21)) or
+                                payload[:9] != runtime_nonce + bytes((version,)) or
+                                (calibration and payload[13] != 12)):
                             event('runtime_rejected', reason='Unmatched synchronization probe ACK')
                             continue
                         event('runtime_probe_ack', ready_id=runtime_nonce.hex(),
-                              attempt_id=pending_probe['attempt_id'])
+                              attempt_id=pending_probe['attempt_id'],
+                              calibration=(dict(core_clock_hz=int.from_bytes(payload[9:13],'big'),
+                                  edges=[dict(level=payload[14+i*9],
+                                      target_tick_ms=int.from_bytes(payload[15+i*9:19+i*9],'big'),
+                                      target_cycle32=int.from_bytes(payload[19+i*9:23+i*9],'big'))
+                                      for i in range(12)]) if calibration else None),
+                              anchor=(dict(target_tick_ms=int.from_bytes(payload[9:13],'big'),
+                                           target_cycle32=int.from_bytes(payload[13:17],'big'),
+                                           core_clock_hz=int.from_bytes(payload[17:21],'big'))
+                                      if len(payload)==21 else None))
                         pending_probe = None
                     elif kind == HELLO and len(payload) == 8:
                         if runtime is not None and not selection_confirmed:
@@ -180,6 +286,16 @@ def run_port(args, serial, evidence):
                             if len(queued) > 131072:
                                 close_tcp('TCP uplink queue exceeded bound')
                                 state = 'WAIT_BOOT'
+                    elif kind == METRICS:
+                        try:
+                            fragment = parse_metrics(payload)
+                            if (attempt_id is None or boot is None or session is None or
+                                    fragment['boot_id'] != boot.hex() or fragment['session_id'] != session.hex() or
+                                    state not in ('ACTIVE', 'WAIT_BOOT')):
+                                raise ValueError('Detailed metric session mismatch')
+                            event('client_metrics', attempt_id=attempt_id, fragment=fragment)
+                        except ValueError as exc:
+                            event('client_metrics_rejected', reason=str(exc), **context())
                     elif kind == REPORT:
                         try:
                             report = parse_report(payload)
@@ -205,11 +321,17 @@ def run_port(args, serial, evidence):
                           runtime_state=state, **context())
 
                 if runtime is not None and state == 'WAIT_SELECTION':
+                    command = runtime.take_campaign_command(runtime_nonce.hex())
+                    if command is not None:
+                        campaign_request = command
+                        send_frame(cp.START, bytes.fromhex(command['payload']))
+                        state = 'WAIT_CAMPAIGN_ACK'
+                        continue
                     selection = runtime.take_selection(runtime_nonce.hex())
                     if selection is not None:
                         if selection.get('command') == 'sync_probe':
                             pending_probe = selection
-                            send_frame(SYNC_PROBE, runtime_nonce + bytes((VERSION,)))
+                            send_frame(SYNC_PROBE, runtime_nonce + bytes((2 if selection.get('calibration') else VERSION,)))
                         else:
                             pending_probe = None
                             send_frame(SELECT, runtime_nonce + bytes((VERSION, selection['choice'])) +
@@ -217,6 +339,13 @@ def run_port(args, serial, evidence):
                             state = 'WAIT_SELECT_ACK'
                             event('runtime_selection_sent', ready_id=runtime_nonce.hex(),
                                   choice=selection['choice'], attempt_id=selection['attempt_id'])
+
+                if runtime is not None and state == 'WAIT_CAMPAIGN_GO':
+                    command = runtime.take_campaign_command(runtime_nonce.hex(), campaign_state['campaign_id'], next_index)
+                    if command is not None:
+                        pending_go = command
+                        send_frame(cp.GO, bytes.fromhex(command['payload']))
+                        state = 'WAIT_CAMPAIGN_GO_ACK'
 
                 if state == 'WAIT_SERVER' and time.monotonic() >= next_connect:
                     next_connect = time.monotonic() + 1
@@ -268,18 +397,7 @@ def run_port(args, serial, evidence):
                     try:
                         readable, writable, _ = select.select([tcp], [tcp] if queued else [], [], 0)
                         if writable:
-                            try:
-                                begin = stamp()
-                                count = tcp.send(queued)
-                                end = stamp()
-                            except BlockingIOError:
-                                count = None
-                            if count == 0:
-                                raise ConnectionError('TCP write returned zero')
-                            if count is not None:
-                                evidence.data('tcp_tx', bytes(queued[:count]), begin, end, **context())
-                                del queued[:count]
-                                uplink += count
+                            write_uplink()
                         if readable:
                             try:
                                 begin = stamp()

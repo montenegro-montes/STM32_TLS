@@ -5,10 +5,49 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from phase_energy import analyze_phase_energy, integrate_phase_windows
+from phase_energy import analyze_phase_energy, integrate_phase_windows, phase_windows
 
 
 class PhaseEnergyTests(unittest.TestCase):
+    def test_detailed_short_span_has_null_energy_and_resolved_span_reuses_samples(self):
+        record,metadata=self.records()
+        record['client_metrics']=dict(status='AVAILABLE',spans=[
+            dict(id=0,operation='signature_verify_api',duration_ns=50000,
+                 start=dict(target_tick_ms=1,target_cycle32=1000),
+                 end=dict(target_tick_ms=1,target_cycle32=1050)),
+            dict(id=1,operation='ecdhe_keygen',duration_ns=2000000,
+                 start=dict(target_tick_ms=1,target_cycle32=1000),
+                 end=dict(target_tick_ms=3,target_cycle32=3000))])
+        windows,missing=phase_windows(record,metadata,0.005)
+        self.assertEqual(windows['ecdhe_keygen@0001'],windows['tls_handshake'])
+        self.assertIsNone(missing['signature_verify_api@0000']['energy_j'])
+        self.assertIn('resolution',missing['signature_verify_api@0000']['reason'])
+
+    def test_explicit_clock_mapping_preserves_original_windows(self):
+        record,metadata=self.records()
+        original,_=phase_windows(record,metadata,0.005)
+        adjusted,_=phase_windows(record,metadata,0.005,dict(offset_s=0.0002,scale=1.001))
+        self.assertEqual(original['tls_handshake'],(Decimal('0.001'),Decimal('0.003')))
+        self.assertEqual(adjusted['tls_handshake'],(Decimal('0.001201'),Decimal('0.003203')))
+        again,_=phase_windows(record,metadata,0.005)
+        self.assertEqual(original,again)
+
+    def test_gap_invalidates_only_overlapping_windows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'current.csv'
+            with path.open('w',newline='') as output:
+                writer=csv.writer(output)
+                writer.writerow(('record_id','time_s','current_a','voltage_reference_v'))
+                for i in (0,1,4,5):writer.writerow((i,i/1000,1,2))
+            result=integrate_phase_windows(path,{
+                'before':(Decimal('0'),Decimal('0.001')),
+                'gap':(Decimal('0.001'),Decimal('0.004')),
+                'after':(Decimal('0.004'),Decimal('0.005'))},1000,2)
+            self.assertEqual(result['before']['energy_j'],0.002)
+            self.assertEqual(result['after']['energy_j'],0.002)
+            self.assertEqual(result['gap']['status'],'UNAVAILABLE')
+            self.assertIsNone(result['gap']['energy_j'])
+
     def sample_file(self, root):
         path = root / 'current.csv'
         with path.open('w', newline='') as output:

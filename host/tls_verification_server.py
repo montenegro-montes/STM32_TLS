@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import socket
 import ssl
+from application_payload import APPLICATION_BYTES, RESPONSE, receive_request
 
 CASES = ('valid', 'wrong-ca', 'wrong-name', 'expired', 'future')
 
@@ -66,19 +67,15 @@ def main():
                         if args.case != 'valid':
                             print('WARNING: negative fixture reached server handshake completion; '
                                   'check firmware verdict. This is not a PASS.', flush=True)
-                        message = bytearray()
-                        while not message.endswith(b'\n'):
-                            block = conn.recv(1)
-                            if not block: raise RuntimeError('EOF before application request')
-                            message.extend(block)
-                            if len(message) > 64: raise RuntimeError('Application request too long')
-                        if message != b'STM32 TLS13 PING\n': raise RuntimeError('Unexpected message')
-                        conn.sendall(b'MAC TLS13 PONG\n')
+                        receive_request(conn)
+                        conn.sendall(RESPONSE)
+                        record['application_bytes_received'] = APPLICATION_BYTES
+                        record['application_bytes_sent'] = APPLICATION_BYTES
                         record['application_ok'] = True
                         plain = conn.unwrap()
                         plain.close()
                         record['orderly_shutdown'] = True
-                        print(f'[{number}] PING/PONG and orderly shutdown.', flush=True)
+                        print(f'[{number}] 1000 bytes per direction and orderly shutdown.', flush=True)
             except (OSError, ssl.SSLError, RuntimeError, ValueError) as exc:
                 record['error_type'] = type(exc).__name__
                 record['error'] = str(exc)

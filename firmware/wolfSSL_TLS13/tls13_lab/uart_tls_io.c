@@ -2,6 +2,8 @@
  * CRC detects line errors; TLS provides authentication of TLS data.
  */
 #include "uart_tls_io.h"
+#include "lab_metrics.h"
+#include "lab_runtime.h"
 #include <wolfssl/error-ssl.h>
 #include <string.h>
 static UartTlsIo* volatile active_io;
@@ -46,6 +48,14 @@ void uart_tls_io_rx_complete(UART_HandleTypeDef* uart)
     __DMB(); io->head = next; ++io->rx_bytes;
     if (HAL_UART_Receive_IT(uart, &io->irq_byte, 1) != HAL_OK) io->rx_fault = 1;
 }
+HAL_StatusTypeDef uart_tls_io_recover(UartTlsIo* io)
+{
+    /* Foreground only, after all TLS objects have been freed. No HAL re-init. */
+    if (active_io != io) return HAL_OK;
+    HAL_StatusTypeDef status=HAL_UART_AbortReceive(io->uart);
+    if(status==HAL_OK)active_io=NULL;
+    return status;
+}
 void uart_tls_io_error(UART_HandleTypeDef* uart)
 {
     UartTlsIo* io = active_io;
@@ -64,11 +74,13 @@ static void stuff(UartTlsIo* io, uint32_t* offset, uint8_t byte)
 int uart_tls_frame_send(UartTlsIo* io, uint8_t type,
     const uint8_t* payload, uint16_t length)
 {
+    LAB_SCOPE(lab_scope, LAB_M_UART_SEND, type, 65535u);
+
     uint8_t header[4] = {3, type, (uint8_t)(length >> 8), (uint8_t)length};
     uint32_t offset = 0;
     uint16_t crc = 0xffff;
     if (!io || active_io != io || io->rx_fault || length > UART_TLS_PAYLOAD_MAX ||
-        (!payload && length)) return -1;
+        (!payload && length)) return LAB_RETURN(lab_scope, (-1));
     io->tx_frame[offset++] = 0x7e;
     for (unsigned int i = 0; i < sizeof(header); ++i) {
         crc = crc_byte(crc, header[i]); stuff(io, &offset, header[i]);
@@ -80,10 +92,11 @@ int uart_tls_frame_send(UartTlsIo* io, uint8_t type,
     stuff(io, &offset, (uint8_t)crc);
     io->tx_frame[offset++] = 0x7e;
     if (HAL_UART_Transmit(io->uart, io->tx_frame, (uint16_t)offset, 1000) != HAL_OK) {
-        io->hal_error = HAL_UART_GetError(io->uart); io->rx_fault = 1; return -1;
+        io->hal_error = HAL_UART_GetError(io->uart); io->rx_fault = 1; return LAB_RETURN(lab_scope, (-1));
     }
+    LAB_BYTES(lab_scope, offset);
     io->tx_bytes += offset;
-    return 0;
+    return LAB_RETURN(lab_scope, (0));
 }
 static int finish_frame(UartTlsIo* io, uint8_t* type, uint16_t* length)
 {
@@ -98,6 +111,7 @@ static int finish_frame(UartTlsIo* io, uint8_t* type, uint16_t* length)
         io->frame_buf[used - 1u] != (uint8_t)crc) return 0;
     *type = io->frame_buf[1]; *length = wanted;
     memcpy(io->frame_out, io->frame_buf + 4, wanted);
+    if (lab_runtime_busy_control(*type, io->frame_out, wanted)) return 2;
     return 1;
 }
 int uart_tls_frame_receive(UartTlsIo* io, uint32_t wait_ms,
@@ -122,7 +136,7 @@ int uart_tls_frame_receive(UartTlsIo* io, uint32_t wait_ms,
             }
             io->frame_started = 1; io->frame_used = 0;
             io->frame_escape = io->frame_drop = 0;
-            if (complete) return 1;
+            if (complete == 1) return 1;
             continue;
         }
         if (!io->frame_started || io->frame_drop) continue;
@@ -134,39 +148,45 @@ int uart_tls_frame_receive(UartTlsIo* io, uint32_t wait_ms,
 }
 int uart_tls_io_send(WOLFSSL* ssl, char* buf, int size, void* context)
 {
+    LAB_SCOPE(lab_scope, LAB_M_TLS_SEND, 0, 65535u);
+
     UartTlsIo* io = (UartTlsIo*)context;
     uint8_t payload[UART_TLS_PAYLOAD_MAX];
     uint16_t count;
     (void)ssl;
-    if (!io || !io->session_ready || !buf || size <= 0) return WOLFSSL_CBIO_ERR_GENERAL;
+    if (!io || !io->session_ready || !buf || size <= 0) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_GENERAL));
+    if (lab_runtime_attempt_expired()) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_GENERAL));
     count = (uint16_t)(size > (int)UART_TLS_DATA_MAX ? UART_TLS_DATA_MAX : (unsigned int)size);
     memcpy(payload, io->session_id, 8); memcpy(payload + 8, buf, count);
     if (uart_tls_frame_send(io, UART_TLS_F_DATA, payload, count + 8u) != 0)
-        return WOLFSSL_CBIO_ERR_GENERAL;
-    return count;
+        return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_GENERAL));
+    return LAB_RETURN(lab_scope, (count));
 }
 int uart_tls_io_recv(WOLFSSL* ssl, char* buf, int size, void* context)
 {
+    LAB_SCOPE(lab_scope, LAB_M_TLS_RECV, 0, 65535u);
+
     UartTlsIo* io = (UartTlsIo*)context;
     uint32_t start = HAL_GetTick();
     (void)ssl;
     if (!io || active_io != io || !io->session_ready || !buf || size <= 0)
-        return WOLFSSL_CBIO_ERR_GENERAL;
+        return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_GENERAL));
     for (;;) {
-        if (io->rx_fault) return WOLFSSL_CBIO_ERR_GENERAL;
+        if (lab_runtime_attempt_expired()) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_GENERAL));
+        if (io->rx_fault) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_GENERAL));
         if (io->pending_offset < io->pending_len) {
             uint32_t count = io->pending_len - io->pending_offset;
             if (count > (uint32_t)size) count = (uint32_t)size;
             memcpy(buf, io->pending + io->pending_offset, count);
-            io->pending_offset += count; return (int)count;
+            io->pending_offset += count; return LAB_RETURN(lab_scope, ((int)count));
         }
         uint32_t elapsed = (uint32_t)(HAL_GetTick() - start);
-        if (elapsed >= io->rx_wait_ms) return WOLFSSL_CBIO_ERR_WANT_READ;
+        if (elapsed >= io->rx_wait_ms) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_WANT_READ));
         uint8_t type;
         uint16_t length;
         int status = uart_tls_frame_receive(io, io->rx_wait_ms - elapsed, &type, &length);
-        if (status < 0) return WOLFSSL_CBIO_ERR_GENERAL;
-        if (!status) return WOLFSSL_CBIO_ERR_WANT_READ;
+        if (status < 0) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_GENERAL));
+        if (!status) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_WANT_READ));
         if (type != UART_TLS_F_DATA || length <= 8u ||
             memcmp(io->frame_out, io->session_id, 8) != 0) {
             ++io->stale_frames; continue;

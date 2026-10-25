@@ -60,6 +60,8 @@ class PowerStart:
         ack = state.get('runtime_probe_ack')
         matching = (ack and ack.get('attempt_id') == self.attempt_id and
                     ack.get('ready_id') == self.nonce and ack.get('monotonic', 0) >= self.probe_at)
+        self.info.update(probe_ack_confirmed=bool(matching),
+                         current_samples_received=self.capture.first.is_set())
         first_ns = self.capture.info.get('first_sample_received_monotonic_ns')
         if (matching and self.capture.first.is_set() and isinstance(first_ns, int) and
                 first_ns >= int(self.probe_at * 1_000_000_000)):
@@ -70,10 +72,18 @@ class PowerStart:
                                    first_sample_received_monotonic_ns=first_ns,
                                    sample_zero_assumption='First sample nominally at GPIO edge; latency is uncalibrated')
             self.capture.info['synchronization'] = synchronization
+            if isinstance(ack.get('anchor'), dict):
+                self.capture.info['campaign_anchor'] = dict(ack['anchor'], ready_id=self.nonce,
+                    probe_attempt_id=self.attempt_id, profile='campaign-gpio-cycle-origin-v1')
             self.info.update(mode='hardware', synchronization=synchronization)
             self.ready = self.hardware = True
             print('  GPIO probe acknowledged and current samples received; hardware anchor retained.')
             return True
         if time.monotonic() - self.probe_at >= 3:
+            if matching and not self.capture.first.is_set():
+                return self.fallback('Board probe ACK received, but no TGI-triggered current samples. '
+                                     'Check PF13 -> TGI, common GND and TVCC/T_VCC connected to target VDDIO reference')
+            if not matching and self.capture.first.is_set():
+                return self.fallback('Current samples arrived, but the board probe ACK is missing or mismatched')
             return self.fallback('No matching probe ACK/current samples; cable may be absent')
         return False

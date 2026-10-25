@@ -2,5 +2,12 @@
 !docker/
 !docker/Dockerfile
 !docker/entrypoint.py
+!docker/credential_tool.py
 !host/
 !host/tls_verification_server.py
+!host/application_payload.py
+!host/build_signature_fixtures.py
+!host/build_x509_depths.py
+!host/verify_x509_depths.py
+!host/signature_profiles.py
+!host/signature_openssl.py

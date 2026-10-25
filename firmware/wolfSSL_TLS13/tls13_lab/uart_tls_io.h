@@ -32,6 +32,7 @@ typedef struct {
 } UartTlsIo;
 HAL_StatusTypeDef uart_tls_io_start(UartTlsIo* io, UART_HandleTypeDef* uart);
 HAL_StatusTypeDef uart_tls_io_stop(UartTlsIo* io);
+HAL_StatusTypeDef uart_tls_io_recover(UartTlsIo* io);
 void uart_tls_io_rx_complete(UART_HandleTypeDef* uart);
 void uart_tls_io_error(UART_HandleTypeDef* uart);
 int uart_tls_io_recv(WOLFSSL* ssl, char* buf, int size, void* context);

@@ -1,8 +1,8 @@
 #ifndef STM32_MTC_AUTH_H
 #define STM32_MTC_AUTH_H
 #include "mtc_codec.h"
-#define MTC_AUTH_MAX_CERT 8192u
-#define MTC_AUTH_MAX_CONFIG 2048u
+#define MTC_AUTH_MAX_CERT 65536u
+#define MTC_AUTH_MAX_CONFIG 8192u
 #define MTC_AUTH_MAX_ID_TEXT 80u
 #define MTC_AUTH_OK 0
 #define MTC_AUTH_ERR_ARGUMENT (-14401)

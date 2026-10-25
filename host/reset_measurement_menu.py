@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""One runtime-selectable firmware, one TLS attempt per reset, no debugger.
+"""Consecutive TLS campaigns on mode 14, without debugger or target reset.
 
-STLINK-V3PWR captures current automatically through its PWR virtual COM port.
-Without instrument-to-TLS alignment, TLS-window energy remains null.
+Campaigns use the existing UART/TCP bridge and TLS servers. PF13 marks measured
+connect loops; current acquisition is automatic after a confirmed TGI probe. --legacy-reset retains the
+historical single-selection measurement workflow.
 """
 import argparse
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 import shutil
 import ssl
+import subprocess
 import sys
 import uuid
 
@@ -29,6 +31,12 @@ from stlink_v3pwr import STLinkCapture
 from stlink_ports import (macos_stlink_ports, identify_ports, v3pwr_candidates,
                           board_uart_candidates, discover_power_roles)
 from prepare_run import atomic_text
+from pcap_layout import campaign_attempt_id
+from signature_profiles import PROFILES, profile as signature_profile
+from signature_fixtures import selected_fixture
+from signature_setup import (restore_bundle, prepare_credentials, build_instructions,
+                             require_firmware_material, local_credentials, install_public_header)
+from credential_container import checked_container_key
 
 
 # Menu positions are independent of the existing firmware protocol IDs.
@@ -91,7 +99,7 @@ def configure_meter_at_startup(args, list_ports):
     args.startup_port_probe_diagnostics = {}
     if args.functional_only:
         section('DEVICE SETUP')
-        print('  NO METER: keeping TLS evidence and available timing; no power acquisition.')
+        print('  NO METER: keeping TLS evidence and available timing; no instrument access or VOUT control.')
         return True
     if args.meter_backend == 'external':
         section('DEVICE SETUP')
@@ -123,7 +131,9 @@ def configure_meter_at_startup(args, list_ports):
                     if metadata.get(candidate.device, {}).get('interface') == 1 and candidate.device != board:
                         field('V3PWR UART (unused)', candidate.device)
                 print('  Close/release the meter GUI before starting a TLS run.')
-                print('  Instrument identity and current samples are checked again before TLS.')
+                print('  Campaigns check PF13/TGI before automatic acquisition; manual fallback if unconfirmed.'
+                      if not getattr(args, 'legacy_reset', True) else
+                      '  Instrument identity and current samples are checked again before TLS.')
                 return True
         except ValueError as exc:
             print('  ' + str(exc))
@@ -189,6 +199,31 @@ def confirm_vout_power_on(voltage):
     return ask('  Enable VOUT now? [y/N] ').lower() in ('y', 'yes')
 
 
+def power_on_vout(args, artifacts):
+    """Reuse verified supply preparation without acquisition or target reset."""
+    if args.functional_only or args.meter_backend != 'stlink-v3pwr' or not args.meter_port:
+        print('  No active V3PWR selection. Use d to configure the meter first.')
+        return False
+    operation = 'power-on-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6]
+    parent = artifacts / 'power-control'
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    control = STLinkCapture(parent / operation, args.meter_port, args.meter_rate)
+    try:
+        print('  Checking VOUT. Close/release CubeMonitor-Power first.')
+        info = control.prepare(confirm_power_on=confirm_vout_power_on)
+        field('Meter VOUT', info['vout_state_after_prepare'])
+        field('VOUT reference (V)', info['voltage_reference_v'])
+        print('  Supply remains ON between campaigns; no reset or acquisition was requested.')
+        return True
+    except (OSError, ValueError, RuntimeError) as exc:
+        print('  VOUT preparation failed: ' + str(exc))
+        return False
+    finally:
+        if control.directory.is_dir():
+            control.stop()
+            field('Saved power-control log', control.directory / 'capture.json')
+
+
 def power_off_vout(args, artifacts):
     if args.functional_only or args.meter_backend != 'stlink-v3pwr' or not args.meter_port:
         print('  No active V3PWR selection. Use d to configure the meter first.')
@@ -217,12 +252,47 @@ def power_off_vout(args, artifacts):
                 print('  Power-control log finalization failed: ' + str(exc))
 
 
-def prepare_server(scenario, args, directory):
+def prepare_server(scenario, args, directory, index=1):
     case, group = scenario[1:3]
     mounts = []
     extra = []
     metadata = {}
-    if case == 'x509':
+    selected=selected_fixture(args)
+    if selected:
+        folder,manifest,selection=selected
+        fixture_folder=folder/('x509' if case=='x509' else case)
+        if case=='x509':
+            from x509_depths import ensure_depth
+            depth=getattr(args,'x509_depth',2)
+            fixture_folder,_=ensure_depth(args,ROOT,folder,depth,create=False)
+            extra+=['--x509-depth',str(depth)]
+            omit=getattr(args,'x509_omit_intermediate',None)
+            if omit is not None:
+                if omit>depth-2:raise ValueError('Selected intermediate does not exist at this depth')
+                extra+=['--x509-omit-intermediate',str(omit)]
+            metadata.update(x509_depth=depth,x509_omit_intermediate=omit,
+                x509_fixture_folder=str(fixture_folder),
+                x509_fixture_manifest_sha256=hashlib.sha256((fixture_folder/'verification_certs/manifest.json').read_bytes()).hexdigest())
+        mounts += ['-v',str(fixture_folder)+':/fixtures:ro']
+        extra += ['--signature',selection.name,'--sigalg',selection.sigalg,'--generated-credentials']
+        if case!='x509':
+            extra += ['--mtc-cert','server.pem','--mtc-key','server-key.pem','--mtc-id',manifest['mtc_ids'][case]]
+        key=fixture_folder/'verification_certs/server-key.pem' if case=='x509' else folder/(case+'/server-key.pem')
+        cache=getattr(args,'campaign_key_checks',None)
+        cache_key=(str(key),hashlib.sha256(key.read_bytes()).hexdigest(),
+                   manifest['server_spki_sha256'],selection.name,args.image)
+        if cache is not None and cache_key in cache:
+            key_check=dict(cache[cache_key],reused_within_campaign=True)
+        else:
+            key_check=checked_container_key(args,key,manifest['server_spki_sha256'],selection.name)
+            if cache is not None:
+                # Image identity may have been pinned during the first check.
+                cache_key=cache_key[:-1]+(args.image,)
+                cache[cache_key]=dict(key_check)
+        metadata.update(signature=selection.name,signature_roles=manifest['roles'],signature_bundle=str(folder),
+                        signature_manifest_sha256=hashlib.sha256((folder/'manifest.json').read_bytes()).hexdigest(),
+                        signature_key_check=key_check)
+    elif case == 'x509':
         fixtures, created = ensure_suite(ROOT, args.fixtures)
         # Freeze the chosen suite for this menu session; do not rotate credentials
         # silently between classical/hybrid repetitions when a suite expires.
@@ -273,12 +343,18 @@ def prepare_server(scenario, args, directory):
     results = ROOT / 'artifacts/results'
     results.mkdir(parents=True, exist_ok=True)
     firmware_id = 'sha256:' + hashlib.sha256(args.elf.read_bytes()).hexdigest()
-    attempt_id = directory.name + '-a0001'
+    attempt_id = directory.name + f'-a{index:04d}'
+    if getattr(args, 'campaign', None) is not None:
+        attempt_id = campaign_attempt_id(args.campaign['campaign_id'], index, args.warmups)
     command = ['docker', 'run', '--rm', '--init', '--stop-timeout', '5', '--name', name,
                '-p', '127.0.0.1:4443:4443', '-e', 'LAB_IMAGE_ID=' + image, *mounts,
                '-v', str(results) + ':/results', image, '--case', case, '--group', group,
                '--scenario', scenario[3], '--run-id', attempt_id, '--firmware-id', firmware_id,
                '--repetitions', '1', '--attempt-timeout', str(args.attempt_timeout), *extra]
+    campaign_container = getattr(args, 'campaign_container', None)
+    if campaign_container is not None:
+        command, name = campaign_container.command(command, name, image)
+        metadata['campaign_container'] = name
     metadata.update(image_id=image, firmware_elf=str(args.elf), firmware_id=firmware_id,
                     flashed_bytes_verified=False)
     return command, name, results, attempt_id, metadata
@@ -287,6 +363,27 @@ def prepare_server(scenario, args, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port')
+    parser.add_argument('--x509-depth',type=int,choices=(2,3,4),default=3,
+                        help='total X.509 chain certificates including root and server; default 3; MTC unchanged')
+    parser.add_argument('--x509-omit-intermediate',type=int,choices=(1,2),
+                        help='negative X.509 test: omit intermediate indexed from the server (1 = nearest)')
+    parser.add_argument('--check-x509-depths',action='store_true',
+                        help='Docker loopback TLS checks for D=2/3/4 and omitted intermediates; no board or meter')
+    parser.add_argument('--calibrate-sync',action='store_true',
+                        help='separate 12-second CPU arithmetic/NOP synchronization experiment; no TLS; provisional fit only')
+    parser.add_argument('--sync-calibration',type=Path,
+                        help='explicit calibration.json for empirical phase-window adjustment; raw results are retained')
+    parser.add_argument('--no-auto-sync',action='store_true',
+                        help='skip automatic calibration discovery/acquisition; preserve unadjusted phase estimates')
+    parser.add_argument('--legacy-reset', action='store_true', help='use the historical one-selection workflow')
+    parser.add_argument('--warmups', type=int, default=1)
+    parser.add_argument('--handshakes', type=int, default=10, help='measured attempts, never replacement retries')
+    parser.add_argument('--handshake-timeout', type=float, default=30,
+                        help='target total attempt and between-attempt GO timeout, seconds (1..300)')
+    parser.add_argument('--campaign-id', help='16 hexadecimal characters; otherwise generate a fresh ID')
+    parser.add_argument('--scenario-choice', type=int, choices=range(1,11),
+                        help='run one campaign using existing firmware scenario ID 1..10, then exit')
+    parser.add_argument('--no-marker', action='store_true', help='campaigns: leave PF13 low')
     parser.add_argument('--baud', type=int, default=115200)
     parser.add_argument('--board-wait', type=float, default=60)
     parser.add_argument('--attempt-timeout', type=float, default=300)
@@ -306,19 +403,84 @@ def main():
                         help='save TLS reports, target timing, UART/TCP logs and PCAP without opening a meter')
     parser.add_argument('--meter-backend', choices=('stlink-v3pwr', 'external'), default='stlink-v3pwr')
     parser.add_argument('--meter-port', help='STLINK-V3PWR PWR VCP, distinct from the board UART')
-    parser.add_argument('--meter-rate', type=int, choices=(1000, 2000, 5000, 10000, 20000), default=10000)
+    parser.add_argument('--meter-rate', type=int, choices=(1000, 2000, 5000, 10000, 20000), default=20000,
+                        help='V3PWR ASCII samples per second; default 20000, maximum 20000')
     parser.add_argument('--sync-gpio', action='store_true',
-                        help='optional PF13-to-TGI synchronization; fall back to software if unavailable')
+                        help='legacy: optional PF13-to-TGI synchronization; campaigns detect it automatically')
     parser.add_argument('--manual-reset', dest='auto_reset', action='store_false', default=True,
                         help='disable automatic V3PWR target power cycle before each TLS attempt')
     parser.add_argument('--verbose', action='store_true')
+    parser.add_argument('--signature',choices=[p.name for p in PROFILES],default=PROFILES[0].name)
+    parser.add_argument('--signature-fixtures',type=Path,
+                        help='isolated bundle; otherwise reuse the last prepared bundle')
+    parser.add_argument('--mt-source',type=Path,help='MT encoder sources mounted read-only in Docker; detected automatically')
+    parser.add_argument('--prepare-signatures',choices=('all','selected'),
+                        help='prepare/reuse credentials through Docker and install the public header; no device or TLS access')
     args = parser.parse_args()
+    if args.legacy_reset:
+        if args.x509_omit_intermediate:parser.error('Intermediate omission requires generated campaign fixtures')
+        args.x509_depth=2
+    if args.calibrate_sync and (args.legacy_reset or args.prepare_signatures or args.functional_only):
+        parser.error('--calibrate-sync requires campaign firmware and an enabled V3PWR meter')
+    if args.sync_calibration and (args.legacy_reset or args.calibrate_sync or args.prepare_signatures or args.functional_only):
+        parser.error('--sync-calibration requires a TLS campaign with automatic current capture')
+    if args.sync_calibration and args.no_auto_sync:
+        parser.error('Choose --sync-calibration or --no-auto-sync, not both')
+    try:
+        restore_bundle(args, ROOT)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    if args.prepare_signatures:
+        if args.legacy_reset:parser.error('Credential preparation uses campaign profiles; omit --legacy-reset')
+        try:
+            if not prepare_credentials(args, ROOT, args.prepare_signatures):
+                build_instructions(args, ROOT)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            print('  Credential preparation failed: '+str(exc))
+            return 1
+        return 0
+    if args.check_x509_depths:
+        if args.legacy_reset or args.calibrate_sync:parser.error('Depth checks use generated profiles without hardware')
+        try:
+            try:
+                source,_,_=selected_fixture(args)
+            except (OSError,ValueError,KeyError,TypeError):
+                prepare_credentials(args,ROOT,'all')
+                source,_,_=selected_fixture(args)
+            from x509_depths import check_depths
+            check_depths(args,ROOT,source)
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as exc:
+            print('  X.509 depth verification failed: '+str(exc));return 1
+        return 0
+    if args.legacy_reset and args.scenario_choice:
+        parser.error('--scenario-choice is a campaign option; use the legacy interactive menu instead')
+    if args.legacy_reset and signature_profile(args.signature).id:
+        parser.error('Signature selection is supported by campaigns only')
+    if not args.legacy_reset:
+        from campaign_protocol import request
+        try:
+            request('00'*8, args.campaign_id or '01'*8, args.scenario_choice or 1,
+                    args.warmups, args.handshakes, int(args.handshake_timeout*1000), not args.no_marker)
+            if not math.isfinite(args.handshake_timeout):
+                raise ValueError('Handshake timeout must be finite')
+        except (ValueError, OverflowError) as exc:
+            parser.error(str(exc))
+        if not args.calibrate_sync:
+            print('  Preparing/reusing all signature profiles and X.509 D=2/3/4 before device setup.')
+            try:
+                generated=prepare_credentials(args, ROOT, 'all')
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+                print('  Credential preparation failed: '+str(exc))
+                return 1
+            if generated:
+                print('  Build and flash the new public material before restarting; no TLS campaign started.')
+                return 0
+        args.auto_reset = False
+        print('  CAMPAIGNS: automatic current capture after PF13/TGI detection; manual fallback.')
     if (args.baud <= 0 or not math.isfinite(args.board_wait) or args.board_wait <= 0 or
             not math.isfinite(args.attempt_timeout) or args.attempt_timeout <= 0):
         parser.error('Baud and finite timeouts must be positive')
     args.elf = args.elf.expanduser().resolve()
-    if not args.elf.is_file():
-        parser.error('Build and flash the mode-14 Release firmware once; ELF is missing')
     if args.fixtures:
         args.fixtures = args.fixtures.expanduser().resolve()
     try:
@@ -336,13 +498,38 @@ def main():
             parser.error('Close the other stm32-lab/stm32-mtc/measurement menu first')
         if not configure_meter_at_startup(args, list_ports):
             return 0
+        if args.calibrate_sync:
+            if args.functional_only or args.meter_backend!='stlink-v3pwr' or not args.meter_port:
+                print('  Calibration requires the V3PWR PWR port; no-meter/manual mode cannot calibrate.')
+                return 1
+            if not power_on_vout(args,artifacts):return 1
+            directory=artifacts/'calibration'/('sync-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:6])
+            directory.mkdir(mode=0o700,parents=True,exist_ok=False)
+            from sync_calibration import run_calibration
+            return run_calibration(args,directory,MeasurementBridge(directory,args),list_ports,confirm_vout_power_on)
+        from automatic_sync import automatic_sync_setup
+        automatic_sync_setup(args,artifacts,MeasurementBridge,list_ports,power_on_vout,confirm_vout_power_on)
         while True:
-            section('RESET-DRIVEN TLS MENU - firmware mode 14')
-            print('  Select a TLS option; no debugger required.')
-            automatic_reset = args.auto_reset and not args.functional_only and args.meter_backend == 'stlink-v3pwr'
-            field('Board reset', 'Automatic V3PWR power cycle before capture' if automatic_reset else
-                  'Manual - reset the board for each new attempt')
-            if args.functional_only:
+            section('TLS CAMPAIGNS - firmware mode 14' if not args.legacy_reset else
+                    'RESET-DRIVEN TLS MENU - firmware mode 14')
+            print('  Select a TLS option;')
+            automatic_reset = args.legacy_reset and args.auto_reset and not args.functional_only and args.meter_backend == 'stlink-v3pwr'
+            field('Board reset', 'Not used between campaigns' if not args.legacy_reset else
+                  ('Automatic V3PWR power cycle before capture' if automatic_reset else
+                   'Manual - reset the board for each new attempt'))
+            if not args.legacy_reset:
+                field('Attempts', f'{args.warmups} warmups + {args.handshakes} measured; no replacement retries')
+                field('Authentication signature',args.signature)
+                field('X.509 chain depth','D='+str(args.x509_depth)+' (root included; MTC unaffected)')
+                print('   l. Select X.509 chain depth (2 / 3 / 4)')
+                field('Current sample rate',str(args.meter_rate)+' Hz (when automatic capture is available)')
+                print('   a. Select authentication signature (server, MTC authority/cofirmants)')
+                print('   g. Prepare/reuse signature credentials and show firmware build commands')
+            if not args.legacy_reset:
+                print('  Current capture: automatic after PF13/TGI probe, otherwise manual. VOUT control available.'
+                      if not args.functional_only else
+                      '  NO METER: manual capture only; instrument ports are not opened.')
+            elif args.functional_only:
                 print('  NO METER: TLS evidence and available timing are saved; energy is not acquired.')
             else:
                 field('Energy synchronization', 'GPIO optional; software fallback' if args.sync_gpio else 'Software (total acquisition)')
@@ -350,11 +537,20 @@ def main():
                 print(f'  {number:2}. {label}')
             print('   c. Clear artifacts and start fresh')
             print('   d. Device setup / switch meter mode')
+            print('   o. Check / power on VOUT')
             print('   p. Power off VOUT')
-            print('   s. Toggle optional GPIO synchronization')
-            print('   r. Toggle automatic target reset')
+            if args.legacy_reset:
+                print('   s. Toggle optional GPIO synchronization')
+                print('   r. Toggle automatic target reset')
             print('   q. Quit')
-            selected = ask('  TLS option > ').lower()
+            selected = '1' if args.scenario_choice else ask('  TLS option > ').lower()
+            if selected=='l' and not args.legacy_reset:
+                value=ask('  Total X.509 chain depth [2 / 3 / 4; Enter = back]: ')
+                if value in ('2','3','4'):args.x509_depth=int(value)
+                continue
+            if not args.legacy_reset and selected in ('s','r'):
+                print('  Campaigns detect PF13/TGI automatically; reset between campaigns is disabled.')
+                continue
             if selected == 'q':
                 if not args.functional_only and args.meter_backend == 'stlink-v3pwr' and args.meter_port:
                     answer = ask('  Power off VOUT before exiting? [y/N/b = back] ').lower()
@@ -366,8 +562,28 @@ def main():
                     else:
                         print('  Exiting without changing VOUT.')
                 return 0
+            if selected=='a' and not args.legacy_reset:
+                for p in PROFILES:print(f'  {p.id+1:2}. {p.name}')
+                value=ask('  Signature number [Enter = back]: ')
+                if value.isdigit() and 1<=int(value)<=len(PROFILES):args.signature=PROFILES[int(value)-1].name
+                continue
+            if selected=='g' and not args.legacy_reset:
+                print('   1. All signatures including P-256 (recommended: provision once)')
+                print('   2. Selected signature only: '+args.signature)
+                scope=ask('  Credential scope [1 / 2 / b = back; Enter = 1]: ').lower()
+                if scope not in ('','1','2'):
+                    continue
+                try:
+                    if not prepare_credentials(args, ROOT, 'selected' if scope=='2' else 'all'):
+                        build_instructions(args, ROOT)
+                except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+                    print('  Credential preparation failed: '+str(exc))
+                continue
             if selected == 'p':
                 power_off_vout(args, artifacts)
+                continue
+            if selected == 'o':
+                power_on_vout(args, artifacts)
                 continue
             if selected == 'r':
                 args.auto_reset = not args.auto_reset
@@ -380,8 +596,12 @@ def main():
             if selected == 'd':
                 args.functional_only = False
                 args.port = args.meter_port = None
+                if getattr(args,'sync_calibration_auto',False):
+                    args.sync_calibration=None
+                    args.sync_calibration_auto=False
                 if not configure_meter_at_startup(args, list_ports):
                     return 0
+                automatic_sync_setup(args,artifacts,MeasurementBridge,list_ports,power_on_vout,confirm_vout_power_on)
                 continue
             if selected == 'c':
                 try:
@@ -389,6 +609,10 @@ def main():
                         # A frozen generated suite may have just been deleted.
                         if args.fixtures and args.fixtures.is_relative_to(artifacts):
                             args.fixtures = None
+                        if getattr(args,'sync_calibration_auto',False):
+                            args.sync_calibration=None
+                            args.sync_calibration_auto=False
+                            automatic_sync_setup(args,artifacts,MeasurementBridge,list_ports,power_on_vout,confirm_vout_power_on)
                 except (OSError, ValueError) as exc:
                     print('  Cleanup stopped; some artifacts may remain: ' + str(exc))
                 continue
@@ -396,13 +620,77 @@ def main():
                 continue
             choice = int(selected)
             label, runtime_choice = MEASUREMENT_OPTIONS[choice - 1]
+            if args.scenario_choice:
+                runtime_choice = args.scenario_choice
+                label = SCENARIOS[runtime_choice-1][0]
             scenario = SCENARIOS[runtime_choice - 1]
+            field('Campaign X.509 depth','D='+str(args.x509_depth) if scenario[1]=='x509' else 'Not applicable (MTC)')
+            if scenario[1]=='x509' and args.x509_omit_intermediate and args.x509_omit_intermediate>args.x509_depth-2:
+                print('  This depth has no intermediate at the requested omission index.')
+                if args.scenario_choice:return 1
+                continue
+            if args.x509_omit_intermediate and scenario[1]!='x509':
+                print('  Intermediate omission is an X.509-only test; choose X.509 or omit the flag.')
+                if args.scenario_choice:return 1
+                continue
+            if not args.legacy_reset:
+                try:
+                    local_credentials(args)
+                except (OSError,ValueError,KeyError,TypeError):
+                    try:
+                        generated=prepare_credentials(args, ROOT, 'all')
+                        if generated:
+                            print('  New public material requires a firmware build and flash; no TLS campaign started.')
+                            if args.scenario_choice:return 2
+                            continue
+                    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as exc:
+                        print('  Credential preparation failed: '+str(exc))
+                        if args.scenario_choice:return 1
+                        continue
+                try:
+                    install_public_header(args, ROOT)
+                    if not args.elf.is_file():raise ValueError('Mode-14 ELF missing; build/flash once and select it with --elf')
+                    require_firmware_material(args)
+                    if scenario[1]=='x509':
+                        from x509_depths import ensure_depth
+                        profile_folder,_,_=selected_fixture(args)
+                        ensure_depth(args,ROOT,profile_folder,args.x509_depth,create=False)
+                except (OSError,ValueError,KeyError,TypeError) as exc:
+                    print('  Firmware preparation required: '+str(exc))
+                    build_instructions(args, ROOT)
+                    if args.scenario_choice:return 1
+                    continue
+            elif not args.elf.is_file():
+                print('  Build and flash the mode-14 Release firmware once; ELF is missing.')
+                continue
             run_id = 'measure-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6]
+            if not args.legacy_reset:
+                args.current_campaign_id = (args.campaign_id or uuid.uuid4().hex[:16]).lower()
+                run_id = 'campaign-' + args.current_campaign_id
             directory = artifacts / 'measurement' / run_id
-            directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+            try:
+                directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+            except FileExistsError:
+                parser.error('Campaign/run directory already exists; choose a new ID to preserve evidence')
             args.runtime_choice = runtime_choice
             args.runtime_power_capture = None
             bridge = MeasurementBridge(directory, args)
+            if not args.legacy_reset:
+                from campaign_run import run_campaign
+                try:selected_fixture(args)
+                except (OSError,ValueError,KeyError) as exc:
+                    print('  Signature preparation required: '+str(exc))
+                    if args.scenario_choice:return 1
+                    continue
+                if not args.functional_only and args.meter_backend == 'stlink-v3pwr':
+                    if not power_on_vout(args, artifacts):
+                        if args.scenario_choice:
+                            return 1
+                        continue
+                status = run_campaign(args, bridge, directory, scenario, prepare_server, list_ports)
+                if args.scenario_choice:
+                    return status
+                continue
             record = dict(schema=1, kind='reset-driven-tls-measurement', selected_option=choice,
                           selected_profile=label, runtime_choice=runtime_choice,
                           scenario=scenario[3], group=scenario[2],

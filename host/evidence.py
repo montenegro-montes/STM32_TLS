@@ -80,6 +80,44 @@ class Evidence:
         (self.directory / 'manifest.json').write_text(json.dumps({'schema': 1, 'files': files}, indent=2)+'\n')
 
 
+def snapshot_attempt(source, destination, attempt_id):
+    """Freeze flushed attempt records while the campaign bridge keeps recording.
+
+    Byte offsets are rebased into independent streams. The source manifest is
+    intentionally unnecessary: the live bridge owns and finalizes it later.
+    """
+    source = Path(source)
+    raw = (source / 'events.jsonl').read_bytes()
+    # A concurrent append may expose an incomplete final line; never parse it.
+    lines = raw[:raw.rfind(b'\n') + 1].splitlines()
+    records = [json.loads(line) for line in lines]
+    snapshot = Evidence(destination)
+    try:
+        snapshot.record('attempt_snapshot', attempt_id=attempt_id, source=str(source),
+                        source_finalized=False, **stamp())
+        for record in records:
+            if record.get('attempt_id') != attempt_id:
+                continue
+            fields = {k: v for k, v in record.items() if k not in ('sequence', 'event')}
+            if record['event'] == 'bytes':
+                stream, offset, length = fields['stream'], fields['offset'], fields['length']
+                if stream not in ('uart_rx', 'uart_tx', 'uart_tx_requested', 'tcp_rx', 'tcp_tx'):
+                    raise ValueError('Unknown evidence stream')
+                with (source / (stream + '.bin')).open('rb') as handle:
+                    handle.seek(offset)
+                    data = handle.read(length)
+                if len(data) != length:
+                    raise ValueError('Incomplete evidence byte range')
+                for key in ('stream', 'offset', 'length', 'begin', 'end', 'host_call_duration_ns'):
+                    fields.pop(key, None)
+                snapshot.data(stream, data, record['begin'], record['end'], **fields)
+            else:
+                snapshot.record(record['event'], **fields)
+    finally:
+        snapshot.close()
+    return Path(destination)
+
+
 class PacketCapture:
     """One owned tcpdump, loopback/4443 only. Never invokes sudo or changes BPF ACLs."""
     def __init__(self, directory, attempt_id):

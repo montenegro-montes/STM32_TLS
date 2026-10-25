@@ -42,7 +42,7 @@
 /* USER CODE END PTD */
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* 14 = reset-driven UART menu; no debugger required.
+/* 14 = persistent UART campaigns and legacy selections; no debugger required.
  * 13 = landmark MTC TLS network; 12 = offline landmark TLS adapter;
  * 11 = offline complete landmark credential;
  * 10 = offline landmark store/membership;
@@ -54,6 +54,10 @@
  * 2 = X.509 cases;
  * 1 = classical TLS; 0 = existing crypto tests and UART echo. */
 #define LAB_RUN_TLS13 14
+/* MB1312 default X2 LSE crystal; set to 0 to reproduce the unreferenced baseline. */
+#ifndef LAB_USE_LSE_MSI_REFERENCE
+#define LAB_USE_LSE_MSI_REFERENCE 1
+#endif
 /* USER CODE END PD */
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
@@ -65,6 +69,7 @@ RNG_HandleTypeDef hrng;
 /* Test variables are defined in the crypto_tests modules; declared in the header. */
 extern UartTlsIo lab_uart;
 volatile int lab_trace_report_result = -999;
+volatile int lab_clock_reference_result = -999;
 /* USER CODE END PV */
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
@@ -72,6 +77,7 @@ static void MX_GPIO_Init(void);
 static void MX_RNG_Init(void);
 static void MX_LPUART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
+static void Lab_ClockReference_Init(void);
 /* USER CODE END PFP */
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
@@ -119,6 +125,7 @@ int main(void)
   /* Configure the system clock */
   SystemClock_Config();
   /* USER CODE BEGIN SysInit */
+  Lab_ClockReference_Init();
   /* USER CODE END SysInit */
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
@@ -128,7 +135,11 @@ int main(void)
 #if LAB_RUN_TLS13 == 14
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
-  (void)lab_runtime_run(&hlpuart1, finish_network_trace);
+  for (;;) {
+    (void)lab_runtime_run(&hlpuart1, finish_network_trace);
+    /* Completed campaigns and legacy selections return to the same framed menu. */
+    HAL_Delay(10u);
+  }
 #elif LAB_RUN_TLS13 == 13
   lab_trace_begin();
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
@@ -213,9 +224,6 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-#if LAB_RUN_TLS13 == 14
-      __WFI(); /* One completed runtime run; wait for the next physical reset. */
-#endif
 #if !LAB_RUN_TLS13
 	  uint8_t rx;
 	      if (HAL_UART_Receive(&hlpuart1, &rx, 1, 100) == HAL_OK)
@@ -372,6 +380,42 @@ static void MX_GPIO_Init(void)
   /* USER CODE END MX_GPIO_Init_2 */
 }
 /* USER CODE BEGIN 4 */
+uint32_t lab_clock_reference_enabled(void)
+{
+  return ((__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) != RESET) &&
+          ((RCC->CR & RCC_CR_MSIPLLEN) != 0u)) ? 1u : 0u;
+}
+
+static void Lab_ClockReference_Init(void)
+{
+  HAL_RCCEx_DisableMSIPLLMode();
+  lab_clock_reference_result = 0;
+#if LAB_USE_LSE_MSI_REFERENCE
+  RCC_OscInitTypeDef reference = {0};
+  __HAL_RCC_PWR_CLK_ENABLE();
+  HAL_PWR_EnableBkUpAccess();
+  /* Do not replace an existing external bypass configuration or reset the
+   * backup domain. The default MB1312 uses the on-board X2 crystal. */
+  if ((RCC->BDCR & RCC_BDCR_LSEBYP) != 0u) {
+    lab_clock_reference_result = -2;
+    return;
+  }
+  if ((RCC->BDCR & RCC_BDCR_LSEON) == 0u)
+    __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
+  reference.OscillatorType = RCC_OSCILLATORTYPE_LSE;
+  reference.LSEState = RCC_LSE_ON;
+  if (HAL_RCC_OscConfig(&reference) != HAL_OK) {
+    /* The HAL LSE startup timeout is bounded (5 s in this project). Keep
+     * UART/TLS usable on the previous MSI clock and report no reference. */
+    lab_clock_reference_result = -1;
+    return;
+  }
+  HAL_RCCEx_EnableMSIPLLMode();
+  HAL_Delay(1000u); /* Settling allowance, not proof of frequency accuracy. */
+  lab_clock_reference_result = lab_clock_reference_enabled() ? 1 : -3;
+#endif
+}
+
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef* uart)
 {
     uart_tls_io_rx_complete(uart);

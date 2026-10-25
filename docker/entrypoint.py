@@ -16,6 +16,8 @@ import ssl
 import subprocess
 import sys
 import threading
+from signature_profiles import profile as signature_profile
+from application_payload import APPLICATION_BYTES, RESPONSE
 
 OPENSSL = Path('/opt/mtc/openssl.sh')
 X509_SERVER = Path('/opt/stm32-lab/host/tls_verification_server.py')
@@ -81,7 +83,16 @@ def main():
     parser.add_argument('--mtc-cert', help='certificate path relative to --fixtures')
     parser.add_argument('--mtc-key', help='laboratory key path relative to --fixtures')
     parser.add_argument('--mtc-id', help='selected server credential ID from the MTC fixture')
+    parser.add_argument('--signature',default='P-256/SHA-256')
+    parser.add_argument('--sigalg')
+    parser.add_argument('--generated-credentials',action='store_true',
+                        help='use the generated profile bundle, including profile-zero P-256')
+    parser.add_argument('--x509-depth',type=int,choices=(2,3,4),default=2)
+    parser.add_argument('--x509-omit-intermediate',type=int,choices=(1,2))
     args = parser.parse_args()
+    selection=signature_profile(args.signature)
+    generated_credentials=args.generated_credentials or selection.id!=0
+    if args.sigalg and args.sigalg!=selection.sigalg:parser.error('Signature profile and TLS scheme disagree')
     if args.repetitions < 1:
         parser.error('--repetitions must be positive')
     if args.attempt_timeout <= 0 or args.connection_timeout <= 0:
@@ -91,6 +102,7 @@ def main():
     if not OPENSSL.is_file():
         parser.error('The base image must provide /opt/mtc/openssl.sh')
     fixtures = args.fixtures.resolve()
+    intermediate_pems=[];wire_hashes=[]
     if args.case == 'x509':
         if any((args.mtc_cert, args.mtc_key, args.mtc_id)):
             parser.error('MTC arguments cannot be used with X.509')
@@ -102,7 +114,24 @@ def main():
         der = ssl.PEM_cert_to_DER_cert(certificate.read_text())
         if hashlib.sha256(der).hexdigest() != fixture_info['certificate_sha256']:
             parser.error('Certificate DER hash does not match the fixture manifest')
+        if manifest.get('x509_depth',2)!=args.x509_depth:
+            parser.error('Requested depth differs from the fixture manifest')
+        if args.x509_depth>2:
+            chain_path=fixture_path(parser,fixtures,'verification_certs/intermediates.pem')
+            intermediate_pems=re.findall(rb'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',chain_path.read_bytes(),re.S)
+        wire_hashes=[hashlib.sha256(der).hexdigest()]+[
+            hashlib.sha256(ssl.PEM_cert_to_DER_cert(p.decode())).hexdigest() for p in intermediate_pems]
+        if (len(wire_hashes)!=args.x509_depth-1 or manifest['trusted_ca_sha256'] in wire_hashes or
+                wire_hashes!=fixture_info.get('wire_certificate_sha256',[fixture_info['certificate_sha256']])):
+            parser.error('X.509 chain order/count/hash mismatch or root present on wire')
+        if args.x509_omit_intermediate:
+            if args.scenario!='valid' or args.x509_omit_intermediate>len(intermediate_pems):
+                parser.error('Omission test requires a valid leaf and an existing intermediate')
+            del intermediate_pems[args.x509_omit_intermediate-1]
+            del wire_hashes[args.x509_omit_intermediate]
     else:
+        if args.x509_depth!=2 or args.x509_omit_intermediate:
+            parser.error('X.509 depth/omission arguments do not apply to MTC')
         if args.scenario != 'valid':
             parser.error('MTC negative scenarios need their own future fixtures and client checks')
         if not all((args.mtc_cert, args.mtc_key, args.mtc_id)):
@@ -117,6 +146,10 @@ def main():
     args.results.mkdir(parents=True, exist_ok=True)
     results = args.results / args.run_id
     results.mkdir(exist_ok=False)
+    chain_file=None
+    if intermediate_pems:
+        chain_file=results/'sent-intermediates.pem'
+        chain_file.write_bytes(b'\n'.join(intermediate_pems)+b'\n')
     version = subprocess.run([str(OPENSSL), 'version', '-a'], text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
     (results / 'openssl-version.txt').write_text(version.stdout)
@@ -130,7 +163,14 @@ def main():
         'declared_base_image': os.environ.get('LAB_BASE_IMAGE'),
         'image_id_operator_supplied': os.environ.get('LAB_IMAGE_ID'),
         'python_version': sys.version, 'python_ssl_version': ssl.OPENSSL_VERSION,
-        'server_backend': 'python-ssl' if args.case == 'x509' and args.group == 'P-256' else 'patched-openssl',
+        'server_backend': 'python-ssl' if args.case == 'x509' and args.group == 'P-256' and not generated_credentials else 'patched-openssl',
+        'generated_credentials':generated_credentials,
+        'application_exchange': 'reverse-line-1000-v1',
+        'application_bytes_per_direction': APPLICATION_BYTES,
+        'x509_depth':args.x509_depth if args.case=='x509' else None,
+        'x509_omit_intermediate':args.x509_omit_intermediate,
+        'wire_certificate_sha256':wire_hashes if args.case=='x509' else None,
+        'signature_profile': selection.name,'requested_tls_sigalg':selection.sigalg,
         'certificate_path': str(certificate), 'certificate_sha256_pem': sha256(certificate),
         'fixture_manifest_sha256': sha256(fixture_manifest) if fixture_manifest else None,
         'fixture_info': fixture_info, 'mtc_selected_id': args.mtc_id,
@@ -142,6 +182,9 @@ def main():
         'evidence_scope': 'server execution only; firmware verdict and external acquisition required',
     }
     write_json(results / 'configuration.json', config)
+    if args.case=='x509':
+        print('X.509 chain: D=%d; sent=%d; root excluded; omitted intermediate=%s' %
+              (args.x509_depth,len(wire_hashes),args.x509_omit_intermediate),flush=True)
     interrupted = threading.Event()
     active = [None]
 
@@ -164,7 +207,8 @@ def main():
         keylog = attempt / 'tls-secrets.keylog'
         descriptor = os.open(keylog, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.close(descriptor)
-        if args.case == 'x509' and args.group == 'P-256':
+        scripted_pong = args.case=='x509' and args.group=='P-256' and generated_credentials
+        if args.case == 'x509' and args.group == 'P-256' and not generated_credentials:
             command = [sys.executable, str(X509_SERVER), '--bind', '0.0.0.0',
                        '--port', '4443', '--case', args.scenario,
                        '--fixtures', str(fixtures / 'verification_certs'),
@@ -179,6 +223,14 @@ def main():
                        '-keylogfile', str(keylog)]
             if args.case != 'x509':
                 command += ['-mtc_id', args.mtc_id]
+            if generated_credentials:
+                command += ['-sigalgs',selection.sigalg]
+            if chain_file is not None:
+                command += ['-cert_chain',str(chain_file)]
+            if scripted_pong:
+                command.remove('-rev')
+                # The fixed numeric response is not an interactive command.
+                command += ['-ign_eof']
         record = {'attempt': number, 'started_utc': utc_now(), 'command': command,
                   'timed_out': False, 'interrupted': False, 'server_exit_code': None,
                   'client_verdict': None, 'negotiated_group': None,
@@ -187,11 +239,10 @@ def main():
               'then reset the board manually.', flush=True)
         with (attempt / 'server.log').open('x') as log:
             try:
-                process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                process = subprocess.Popen(command, stdin=subprocess.PIPE if scripted_pong else subprocess.DEVNULL,
                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                            text=True, errors='replace', start_new_session=True)
                 active[0] = process
-
                 def copy_output(stream):
                     for line in stream:
                         log.write(line)
@@ -201,6 +252,10 @@ def main():
                 reader = threading.Thread(target=copy_output, args=(process.stdout,), daemon=True)
                 reader.start()
                 try:
+                    if scripted_pong:
+                        # Keep the pipe open through the connection: this pinned
+                        # s_server can close TLS on stdin EOF despite -ign_eof.
+                        process.stdin.write(RESPONSE.decode('ascii'));process.stdin.flush()
                     process.wait(timeout=args.attempt_timeout)
                 except subprocess.TimeoutExpired:
                     record['timed_out'] = True
@@ -208,6 +263,8 @@ def main():
                     stop_process(process)
                     reader.join()
                     process.stdout.close()
+                    if process.stdin and not process.stdin.closed:
+                        process.stdin.close()
                     record['server_exit_code'] = process.returncode
                     active[0] = None
             except OSError as exc:

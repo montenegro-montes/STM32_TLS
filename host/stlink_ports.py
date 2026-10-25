@@ -15,8 +15,11 @@ def board_uart_candidates(ports, metadata):
     legacy = [p for p in ports if getattr(p, 'vid', None) == 0x0483 and
               getattr(p, 'pid', None) != 0x3757 and
               'V3PWR' not in ((p.description or '') + (p.product or '')).upper() and
-              'STLINK' in ((p.description or '') + (p.product or '')).upper().replace('-', '')]
-    v3_uart = [p for p in ports if metadata.get(p.device, {}).get('interface') == 1]
+              (getattr(p, 'pid', None) in (0x3748, 0x374A, 0x374B, 0x374E, 0x374F, 0x3752) or
+               'STLINK' in ((p.description or '') + (p.product or '')).upper().replace('-', ''))]
+    v3_uart = [p for p in ports if getattr(p, 'vid', None) == 0x0483 and
+               getattr(p, 'pid', None) == 0x3757 and
+               metadata.get(p.device, {}).get('interface') == 1]
     return legacy + v3_uart
 
 

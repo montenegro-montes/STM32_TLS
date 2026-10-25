@@ -18,6 +18,9 @@ TRACE_NAMES = {
     21: 'landmark_proof_begin', 22: 'landmark_proof_end',
     23: 'peer_key_begin', 24: 'peer_key_end',
     25: 'energy_sync',
+    26: 'application_send_end', 27: 'tls_close_begin', 28: 'tls_close_end',
+    29: 'local_free_begin', 30: 'local_free_end',
+    31: 'uart_tx_drain_end',
 }
 CHECK_NAMES = (
     'credential', 'native_certificate_verify', 'native_finished_state', 'group',

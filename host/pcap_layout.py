@@ -1,13 +1,32 @@
 """Keep captures in one directory while preserving older evidence paths."""
 import os
 from pathlib import Path
+import re
 
 
-def capture_directory(artifacts):
+def capture_directory(artifacts, campaign_id=None):
     directory = Path(artifacts) / 'pcap'
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory.chmod(0o700)
+    if campaign_id is not None:
+        if not isinstance(campaign_id, str) or not re.fullmatch(r'[0-9a-f]{16}', campaign_id):
+            raise ValueError('Invalid PCAP campaign identifier')
+        directory = directory / ('campaign-' + campaign_id)
+        if directory.is_symlink():
+            raise ValueError('PCAP campaign directory must not be a symbolic link')
+        directory.mkdir(mode=0o700, exist_ok=True)
+        directory.chmod(0o700)
     return directory
+
+
+def campaign_attempt_id(campaign_id, index, warmups):
+    """Unique attempt names with separate one-based warmup/measured numbering."""
+    if (not isinstance(campaign_id, str) or not re.fullmatch(r'[0-9a-f]{16}', campaign_id) or
+            type(index) is not int or type(warmups) is not int or index < 1 or warmups < 0):
+        raise ValueError('Invalid campaign attempt parameters')
+    phase = 'warmup' if index <= warmups else 'measured'
+    number = index if phase == 'warmup' else index - warmups
+    return f'campaign-{campaign_id}-{phase}-{number:04d}'
 
 
 def index_legacy_pcaps(artifacts):
@@ -42,14 +61,14 @@ def index_legacy_pcaps(artifacts):
     return directory, added
 
 
-def link_attempt_keylog(artifacts, attempt_id, keylog):
+def link_attempt_keylog(artifacts, attempt_id, keylog, campaign_id=None):
     """Index one private key log by the exact PCAP attempt identifier."""
     if not attempt_id or Path(attempt_id).name != attempt_id:
         raise ValueError('Invalid attempt identifier')
     keylog = Path(keylog)
     if not keylog.is_file() or keylog.stat().st_size == 0:
         return None
-    directory = capture_directory(artifacts)
+    directory = capture_directory(artifacts, campaign_id)
     destination = directory / (attempt_id + '.keylog')
     if destination.exists() or destination.is_symlink():
         if destination.resolve() != keylog.resolve():

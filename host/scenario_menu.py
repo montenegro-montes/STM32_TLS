@@ -21,16 +21,18 @@ import uuid
 from prepare_run import atomic_text, find_elf_candidates
 from session_control import SessionControl
 from landmark_phase_help import phase_instructions, mtc_landmark_credential_instructions, mtc_landmark_tls_instructions
-from evidence import PacketCapture, stamp
+from evidence import PacketCapture, stamp, snapshot_attempt
 from mtc_key_lookup import find_matching_source_key
 from uart_frames import trace_complete
 from pcap_audit import audit_pcap
 from x509_fixture_manager import ensure_suite
-from pcap_layout import index_legacy_pcaps, link_attempt_keylog
+from pcap_layout import capture_directory, index_legacy_pcaps, link_attempt_keylog
 from artifact_reset import artifact_entries, clear_artifacts
 from docker_preflight import require_local_image
 from gpio_sync import PowerStart
 from board_reset import BoardReset
+from stlink_ports import board_uart_candidates
+from campaign_protocol import CAPABILITY as CAMPAIGN_CAPABILITY
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = [
@@ -139,13 +141,14 @@ def wait_for_board(args, list_ports):
             if args.port:
                 matches = [p for p in ports if p.device == args.port]
             else:
-                matches = [p for p in ports if p.vid == 0x0483 and (
-                    p.pid in (0x3748, 0x374A, 0x374B, 0x374E, 0x374F, 0x3752) or
-                    'STLINK' in ((p.description or '') + (p.product or '')).upper().replace('-', ''))]
+                # USB metadata only: never send instrument commands to discover the board.
+                candidates = board_uart_candidates(ports, getattr(args, 'startup_usb_roles', {}))
+                separate = [p for p in candidates if p.pid != 0x3757]
+                matches = separate or candidates
             if matches:
                 if len(matches) == 1:
                     return matches[0].device
-                print('Multiple ST-LINK ports found:')
+                print('Multiple board UART ports found (meter PWR ports excluded):')
                 for index, port in enumerate(matches, 1):
                     print(f'  {index}. {port.device}: {port.description}; serial={port.serial_number}')
                 choice = ask('Select a port number, or q to exit: ')
@@ -259,6 +262,12 @@ class Bridge:
                                 self.last_status = 'TLS option acknowledged; waiting for TLS boot'
                             elif name == 'runtime_probe_ack':
                                 self.state['runtime_probe_ack'] = dict(item)
+                            elif name == 'campaign_ack':
+                                self.state['campaign_ack'] = dict(item)
+                            elif name == 'campaign_next':
+                                self.state['campaign_next'] = dict(item)
+                            elif name == 'campaign_done':
+                                self.state['campaign_done'] = dict(item)
                             elif name == 'uart_status':
                                 self.state.update(uart_rx_bytes=item['rx_bytes'],
                                                   uart_rx_frames=item['rx_frames'],
@@ -413,13 +422,24 @@ def associate_client_report(record, scenario):
     record['client_verdict'] = report
     record['target_trace'] = report['points']
     record['target_trace_complete'] = trace_complete(report)
+    from client_metrics import assemble_metrics
+    try:
+        record['client_metrics'] = assemble_metrics(report, [event['fragment']
+            for event in record['bridge_events'] if event.get('event') == 'client_metrics'])
+    except (ValueError, KeyError, TypeError) as exc:
+        record['client_metrics'] = dict(status='UNAVAILABLE', reason=str(exc), spans=[])
 
 
-def execute_attempt(command, name, attempt_id, index, args, session, bridge, results, scenario=None):
+def execute_attempt(command, name, attempt_id, index, args, session, bridge, results, scenario=None, preparation=None):
     log_path = session / (attempt_id + '-console.log')
     record_path = session / (attempt_id + '-host.json')
     session.chmod(0o700)
-    capture_dir, _ = index_legacy_pcaps(ROOT / 'artifacts')
+    campaign = getattr(args, 'campaign', None)
+    capture_campaign_id = campaign['campaign_id'] if campaign is not None else None
+    if capture_campaign_id is not None:
+        capture_dir = capture_directory(ROOT / 'artifacts', capture_campaign_id)
+    else:
+        capture_dir, _ = index_legacy_pcaps(ROOT / 'artifacts')
     capture = PacketCapture(capture_dir, attempt_id)
     record = {'attempt_id': attempt_id, 'attempt_index': index,
               'started_utc': datetime.now(timezone.utc).isoformat(),
@@ -429,6 +449,11 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
               'started_clock': stamp(), 'target_compute_time_ns': None,
               'target_phase_timing': None,
               'bridge_evidence': str(bridge.evidence_dir) if bridge.evidence_dir else None}
+    if preparation is not None:
+        record.update(signature_preparation=dict(preparation),
+                      signature_profile=preparation.get('signature'),
+                      x509_depth=preparation.get('x509_depth'),
+                      x509_omit_intermediate=preparation.get('x509_omit_intermediate'))
     deadline = record['started_monotonic'] + args.attempt_timeout
     messages = queue.Queue()
     process = reader = None
@@ -449,15 +474,19 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
             messages.put(('eof', '', time.monotonic()))
 
     runtime_choice = getattr(args, 'runtime_choice', None)
+    campaign_mode = getattr(args, 'campaign', None) is not None
     power_capture = getattr(args, 'runtime_power_capture', None)
     power_start = PowerStart(power_capture, getattr(args, 'sync_gpio', False), attempt_id, deadline)
     board_reset = BoardReset(power_capture, automatic=(runtime_choice is not None and
                              getattr(args, 'auto_reset', False)))
-    title = ('runtime selection after reset' if runtime_choice is not None
+    title = ('campaign attempt; no board reset' if campaign_mode else
+             'runtime selection after reset' if runtime_choice is not None
              else 'fresh server, explicit reset and permission')
     section(f'ATTEMPT {index} - {title}')
     field('Attempt ID', attempt_id)
-    limit_scope = 'including board reset and setup' if runtime_choice is not None else 'including your confirmation'
+    limit_scope = ('including firmware readiness and setup' if campaign_mode else
+                   'including board reset and setup' if runtime_choice is not None else
+                   'including your confirmation')
     field('Total limit', f'{args.attempt_timeout:g} seconds, {limit_scope}')
     field('Full server log', log_path)
     field('PCAP', capture.path)
@@ -467,6 +496,7 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
     eof = False
     report_deadline = None
     selection_sent = False
+    campaign_sent = False
     next_runtime_diagnostic = None
     try:
         capture.start()
@@ -477,6 +507,9 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
         reader.start()
         while True:
             capture.check()
+            campaign_capture = getattr(args, 'campaign_capture_controller', None)
+            if campaign_capture is not None:
+                campaign_capture.check()
             if power_capture is not None and selection_sent:
                 power_capture.check()
             while True:
@@ -502,7 +535,9 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                     record['server_ready_monotonic'] = ready_at
                     if runtime_choice is not None:
                         next_runtime_diagnostic = observed + 10
-                        if board_reset.automatic:
+                        if campaign_mode:
+                            print('\n  SERVER READY. Waiting for campaign firmware READY; no reset between campaigns.')
+                        elif board_reset.automatic:
                             print('\n  SERVER READY. Automatic target reset will precede acquisition.')
                         else:
                             print('\n  SERVER READY. Waiting for runtime firmware. RESET the board if needed.')
@@ -514,7 +549,10 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                         print('  [Enter] Confirm reset / [b] Cancel remaining attempts: ', end='', flush=True)
             if process.poll() is not None and eof:
                 if granted and report_deadline is None:
-                    report_deadline = min(deadline, time.monotonic() + 3.0)
+                    # Up to 1024 RAM spans follow TLS: ~3.3 s at 115200 baud,
+                    # outside the measured windows. This is a maximum wait,
+                    # not a fixed sleep; the v1 verdict terminates it sooner.
+                    report_deadline = min(deadline, time.monotonic() + 8.0)
                 if (granted and time.monotonic() < report_deadline and
                     not any(e.get('event') == 'client_report'
                             for e in bridge.attempt_events(attempt_id))):
@@ -537,7 +575,17 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                 record['transport_error'] = errors[-1].get('reason')
                 print('\n  Transport error: ' + str(record['transport_error']))
                 break
-            if granted and state['boot_id'] != record['confirmed_boot_id']:
+            requested_campaign = getattr(args, 'campaign', None)
+            if requested_campaign is not None:
+                with bridge.state_lock:
+                    rejected = [e for e in bridge.events if e.get('event')=='campaign_rejected' and
+                                e.get('campaign_id')==requested_campaign['campaign_id']]
+                if rejected:
+                    record.update(outcome='campaign_rejected', error='Campaign rejected: '+str(rejected[-1]))
+                    break
+            completed_target_attempt = any(e.get('event') in ('client_report','campaign_result')
+                                           for e in bridge.attempt_events(attempt_id))
+            if granted and state['boot_id'] != record['confirmed_boot_id'] and not completed_target_attempt:
                 record['outcome'] = 'unexpected_reset'
                 print('\n  New boot during an active attempt. The attempt is invalidated.')
                 break
@@ -560,6 +608,9 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                     if received == 0:
                         print('  UART RX: 0 bytes. An open ST-LINK port does not prove the MCU is running.')
                         print('  Check target power/selector, target reset, disconnected debugger and UART routing.')
+                        if campaign_mode:
+                            print('  If VOUT powers the target, use the menu VOUT option or enable it in CubeMonitor-Power.')
+                            print('  Flash the campaign firmware once and run it without debugger breakpoints.')
                     elif received is None:
                         print('  UART status is not available from the bridge yet; inspect its log.')
                     else:
@@ -567,10 +618,36 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                               str(state.get('uart_rx_frames')) + '; framing errors: ' +
                               str(state.get('uart_framing_errors')))
                         print('  Bytes arrived but no mode-14 READY was accepted. Check baud and flashed firmware.')
-                    print('  Meter acquisition has not started. Ctrl+C stops this attempt and preserves its logs.')
+                    print('  Capture mode is recorded in campaign.json. Ctrl+C stops this attempt and preserves its logs.'
+                          if campaign_mode else
+                          '  Meter acquisition has not started. Ctrl+C stops this attempt and preserves its logs.')
                 if nonce and not selection_sent:
                     if not state.get('runtime_capabilities', 0) & (1 << (runtime_choice - 1)):
                         raise ValueError('Selected TLS option is unavailable in the flashed runtime firmware')
+                    campaign = getattr(args, 'campaign', None)
+                    if campaign is not None:
+                        if 'signature' in campaign and not state.get('runtime_capabilities',0)&0x0800:
+                            raise ValueError('Firmware lacks signature-profile selection; refresh, rebuild and flash the new firmware')
+                        if not state.get('runtime_capabilities', 0) & CAMPAIGN_CAPABILITY:
+                            raise ValueError('Firmware lacks campaign support; build/flash updated mode 14 once')
+                        if campaign['marker'] and not state.get('runtime_energy_marker', False):
+                            raise ValueError('PF13 marker is unavailable/reserved; inspect pin configuration or use --no-marker')
+                        if args.campaign_index == 0 and not campaign_sent:
+                            bridge.runtime_control.issue_campaign(attempt_id, nonce, campaign, deadline)
+                            campaign_sent = True
+                        ack = state.get('campaign_ack') or {}
+                        next_attempt = state.get('campaign_next') or {}
+                        if (ack.get('campaign_id') != campaign['campaign_id'] or
+                                next_attempt.get('campaign_id') != campaign['campaign_id'] or
+                                next_attempt.get('index') != args.campaign_index):
+                            time.sleep(0.05)
+                            continue
+                        bridge.runtime_control.issue_campaign_go(attempt_id, campaign, args.campaign_index, deadline)
+                        record.update(runtime_ready_id=nonce, runtime_choice=runtime_choice,
+                                      campaign_id=campaign['campaign_id'], campaign_index=args.campaign_index,
+                                      campaign_phase=next_attempt['phase'], energy_gpio_enabled=False)
+                        selection_sent = True
+                        continue
                     can_select = power_start.advance(bridge, state)
                     power_capture = power_start.capture
                     args.runtime_power_capture = power_capture
@@ -667,8 +744,21 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
         if reader is not None:
             reader.join(timeout=3)
             record['console_log_complete'] = not reader.is_alive()
-        # Finalize raw UART before stopping PCAP, so connection teardown is covered.
-        bridge.stop()
+        # A campaign owns the UART across attempts; only its outer cleanup stops it.
+        if campaign_mode:
+            record['campaign_bridge_evidence'] = record['bridge_evidence']
+            record['bridge_kept_open_for_campaign'] = True
+            if record['bridge_evidence']:
+                try:
+                    frozen = snapshot_attempt(record['bridge_evidence'],
+                                              session / (attempt_id + '-evidence'), attempt_id)
+                    record['bridge_evidence'] = str(frozen)
+                except (OSError, ValueError) as exc:
+                    record['bridge_snapshot_error'] = str(exc)
+                    record['bridge_evidence'] = None
+        else:
+            # Legacy attempts own their bridge and include its final teardown.
+            bridge.stop()
         evidence_manifest = (Path(record['bridge_evidence']) / 'manifest.json'
                              if record['bridge_evidence'] else None)
         record['bridge_evidence_finalized'] = bool(evidence_manifest and evidence_manifest.is_file())
@@ -693,12 +783,25 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
         record['finished_utc'] = datetime.now(timezone.utc).isoformat()
         record['bridge_events'] = bridge.attempt_events(attempt_id)
         associate_client_report(record, scenario)
+        metrics = record.get('client_metrics') or {}
+        closed = [e for e in record['bridge_events'] if e.get('event')=='closed' and
+                  e.get('session_id')==(record.get('client_verdict') or {}).get('session_id')]
+        if metrics.get('status')=='AVAILABLE' and len(closed)==1:
+            up,down=closed[0].get('tls_bytes_up'),closed[0].get('tls_bytes_down')
+            sent,received=metrics.get('tls_bytes_sent'),metrics.get('tls_bytes_received')
+            record['mcu_transport_audit']=dict(
+                status='matched' if (sent,received)==(up,down) else 'difference',
+                callback_sent=sent,callback_received=received,bridge_up=up,bridge_down=down,
+                scope='Positive callback returns vs bridge TCP totals; framing/control excluded',
+                limitation='A callback return is not peer receipt; bridge-to-UART buffered bytes may remain unread')
         if record['outcome'] == 'server_completed':
             errors = [e for e in record['bridge_events'] if e.get('event') == 'attempt_error']
             if errors:
                 record['outcome'] = 'transport_error'
                 record['transport_error'] = errors[-1].get('reason')
-            elif record['confirmed_boot_id'] != bridge.snapshot()['boot_id']:
+            elif (record['confirmed_boot_id'] != bridge.snapshot()['boot_id'] and
+                  not (campaign_mode and any(e.get('event') == 'campaign_result'
+                                             for e in record['bridge_events']))):
                 record['outcome'] = 'unexpected_reset'
             elif record['server_exit_code'] != 0:
                 record['outcome'] = 'server_error'
@@ -711,7 +814,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                                 if keylog.is_file() else None)
         if record['tls_keylog'] and record['tls_keylog']['bytes']:
             try:
-                linked = link_attempt_keylog(ROOT / 'artifacts', attempt_id, keylog)
+                linked = link_attempt_keylog(ROOT / 'artifacts', attempt_id, keylog,
+                                             campaign_id=capture_campaign_id)
                 record['tls_keylog']['pcap_neighbor'] = str(linked)
             except (OSError, ValueError) as exc:
                 record['tls_keylog']['index_error'] = str(exc)

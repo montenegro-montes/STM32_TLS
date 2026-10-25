@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 import socket
 import ssl
+from application_payload import RESPONSE, receive_request
 
 
 def serve_one(ctx, raw, timeout, number):
@@ -15,16 +16,9 @@ def serve_one(ctx, raw, timeout, number):
             print(f'[{number}] NEGOTIATED', conn.version(), conn.cipher(), flush=True)
             if conn.version() != 'TLSv1.3' or conn.cipher()[0] != 'TLS_AES_128_GCM_SHA256':
                 raise RuntimeError('Unexpected protocol or cipher')
-            message = bytearray()
-            while not message.endswith(b'\n'):
-                block = conn.recv(1)
-                if not block: raise RuntimeError('EOF before application request')
-                message.extend(block)
-                if len(message) > 64: raise RuntimeError('Application request too long')
-            if message != b'STM32 TLS13 PING\n':
-                raise RuntimeError(f'Unexpected application request: {message!r}')
-            conn.sendall(b'MAC TLS13 PONG\n')
-            print(f'[{number}] APPLICATION: PING received, PONG sent.', flush=True)
+            receive_request(conn)
+            conn.sendall(RESPONSE)
+            print(f'[{number}] APPLICATION: 1000 bytes received and sent.', flush=True)
             plain = conn.unwrap()
             plain.close()
             print(f'[{number}] DONE: orderly TLS shutdown.', flush=True)

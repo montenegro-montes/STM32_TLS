@@ -101,6 +101,21 @@ class OptionalSyncTests(unittest.TestCase):
             self.assertEqual(control.take_selection('0011223344556677')['command'], 'sync_probe')
             self.assertIsNone(control.take_selection('0011223344556677'))
 
+    def test_board_ack_without_meter_samples_reports_reference_wiring(self):
+        capture = FakeCapture()
+        start = PowerStart(capture, True, 'attempt', 100)
+        bridge = SimpleNamespace(runtime_control=Mock())
+        state = self.state()
+        with patch('gpio_sync.time.monotonic', return_value=10):
+            self.assertFalse(start.advance(bridge, state))
+        state['runtime_probe_ack'] = dict(attempt_id='attempt', ready_id=state['runtime_ready_id'], monotonic=10.1)
+        with patch('gpio_sync.time.monotonic', return_value=14):
+            self.assertTrue(start.advance(bridge, state))
+        self.assertTrue(start.info['probe_ack_confirmed'])
+        self.assertFalse(start.info['current_samples_received'])
+        self.assertIn('TVCC', start.info['fallback_reason'])
+        bridge.runtime_control.issue_selection.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()
