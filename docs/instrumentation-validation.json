@@ -1,0 +1,67 @@
+{
+  "status": "OFFLINE_CHECKS_PASSED_HARDWARE_PENDING",
+  "python_ast_files": 12,
+  "selected_unit_tests": 56,
+  "unit_test_result": "PASS",
+  "hardware_flashed": false,
+  "hardware_campaigns_executed": false,
+  "energy_alignment_physically_verified": false,
+  "instrumentation_overhead_measured": false,
+  "x509_depths_physically_verified_by_this_change": false,
+  "builds": {
+    "on": {
+      "returncode": 0,
+      "elf_sha256": "5ead2864132a18ebee1ff137188ba6da2ed8b2520618f6039aca3bb8e737f21d",
+      "toolchain": "arm-none-eabi-gcc (GNU Tools for STM32 14.3.rel1.20251027-0700) 14.3.1 20250623",
+      "text_data_bss_bytes": [
+        1006472,
+        224,
+        77448
+      ],
+      "log_path": "/private/tmp/stm32-instrumentation-verified-on-20261025/build.log"
+    },
+    "off": {
+      "returncode": 0,
+      "elf_sha256": "ed919444de0aec4370d95c1c3628f0ea6e40e1ba09099a33c5c486a7b1c065ac",
+      "toolchain": "arm-none-eabi-gcc (GNU Tools for STM32 14.3.rel1.20251027-0700) 14.3.1 20250623",
+      "text_data_bss_bytes": [
+        1003592,
+        224,
+        77448
+      ],
+      "log_path": "/private/tmp/stm32-instrumentation-verified-off-20261025/build.log"
+    }
+  },
+  "checks": [
+    "ARM Cortex-M4 hard-float compile/link, detailed probes on/off",
+    "Session/fragment/parent validation",
+    "Missing/duplicate fragments rejected",
+    "Positive callback byte accounting without WANT double counting",
+    "Multiple DWT wraps and invalid-clock null duration",
+    "Unknown partial HAL transmission is not zero bytes",
+    "Warmups/errors retained and excluded from statistics",
+    "Nested same-operation spans not summed",
+    "Counter snapshots have no fictitious timing or energy",
+    "Short-phase energy null; resolved spans reuse existing integration",
+    "Legacy UART and PCAP/application compatibility",
+    "X509 depth/provisioning offline contracts",
+    "Saved library patch reverse-application check (read-only)"
+  ],
+  "source_sha256": {
+    "host/client_metrics.py": "43d5f8c65f93bb38c149c8e2f0ee400e204d31f10016e58cf76aa320dd135248",
+    "host/metric_results.py": "8ecbd32b9fc509d7ac2e8a556d53b3e5c5684ff4adad491010d960c0d97ef85f",
+    "host/build_firmware.py": "ce3c640268f002a6ced23746706957df863e23cde968a74d3a5a2a39f6f279dc",
+    "host/phase_energy.py": "94b22ed663c7af074e93b3b48e074c988c1586f709cb79190c1ea93d9bbf45b1",
+    "host/scenario_menu.py": "ef8bc3bb6fae04c93644de84e4aa5dfa22459861bc81671e6892799d2a3f8af8",
+    "host/uart_frames.py": "35e174ddab6a42734ae038ba78a860ce4472baf5c245b63bfb2ca8b870465757",
+    "host/uart_tcp_bridge.py": "d21297a5b5c2fcc4cc9983aea62b33ddd76a23432ccaf1733259b7a85434b326",
+    "host/tls_pcap_analyzer.py": "fca6aaf9faa4a2bb32ccd87d4b8807878ac8b2d4bc58adaaea0420ab4568b4b7",
+    "host/campaign_run.py": "44bc5f0d4b7fb59f3fa2adbafd0508476d674809ed1e1c3d77ed661daaf3e548",
+    "host/test_client_metrics.py": "12d0f72fad08a914c29ea54d62e0c1300548b7a1b7d37f89d458a71e014e161c",
+    "host/test_phase_energy.py": "b2e38a1cad8c3e58c2f02a2dae891c079d654c644f1018280dbb3b5240e4ea8b",
+    "host/test_campaigns.py": "80756b86f50bd10a7fbb51b983797d6c4a4d101c3a24696688643a081e01fd78",
+    "firmware/wolfSSL_TLS13/tls13_lab/lab_metrics.h": "0ca6698d1b25d569628ae6bf8a0619adef932dd3352ef5300810ff36eb44e03d",
+    "firmware/wolfSSL_TLS13/tls13_lab/lab_trace.c": "0abf6a6a07f310cb90584f6c675a526dcc27709e3bd690359a15c91470de25eb",
+    "patches/wolfssl-detailed-metrics.patch": "bb144f3128cb8e78048f43f6f7eaff84ec28a0646843dda802ae8557a9cf8477"
+  }
+}

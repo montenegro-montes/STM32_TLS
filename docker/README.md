@@ -11,6 +11,35 @@ performance or energy campaign is implied by these tests.
 
 ## Architecture
 
+### Signature credential preparation
+
+Credential preparation uses the same `/opt/mtc/openssl.sh` executable, libraries,
+configuration and providers as the existing verified `mt-tls-mtc:local` image.
+The runner Dockerfile only adds coordination/generation scripts; it does not
+download, compile, replace or add another OpenSSL. Requested signatures are
+checked before key generation. Unsupported algorithms are reported without
+upgrading OpenSSL or substituting a host executable.
+
+From the STM32_TLS root:
+
+```sh
+docker build -f docker/Dockerfile -t mt-tls-lab:local .
+./bin/stm32-measure --prepare-signatures all
+```
+
+The second command checks capabilities inside Docker, reuses valid existing
+bundles or generates new credentials there, and automatically installs only
+the verified public header in the STM32 project. An earlier different public
+header is backed up. No manual copy or Mac OpenSSL is used by this path or by
+the advanced server-key checks. The MT encoder sources are mounted read-only;
+private bundle output is a writable local bind mount. Containers use the
+operator's UID/GID, no network, and no serial/measurement devices. Images,
+OpenSSL version and encoder hashes are recorded for provenance. Refresh/build
+and flash the firmware manually once after new provisioning.
+
+These Docker credential changes and their prepared tests have not been
+executed by the agent. Existing ARM/crypto validation records predate them.
+
 ```text
 STM32 ↔ ST-LINK VCP ↔ Python bridge on Mac ↔ published TCP port ↔ container
 ```
@@ -26,10 +55,10 @@ the tag does not prove which source/version is installed.
 
 | Case / group | Backend | Application | STM32 status |
 | --- | --- | --- | --- |
-| X.509 / P-256 | Python verification server | `STM32 TLS13 PING` → `MAC TLS13 PONG` | Classical client and five cases exist |
-| X.509 / SecP256r1MLKEM768 | Patched OpenSSL `s_server -rev` | `PING` → `GNIP` | Positive hybrid client exists |
-| MTC standalone / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Mode 9 operator-validated for both groups |
-| MTC landmark / either group | Patched OpenSSL with `-mtc_id` and `-rev` | `PING` → `GNIP` | Mode 13 operator-validated for both groups |
+| X.509 / P-256 | Python server (legacy fixtures) or patched OpenSSL (generated fixtures) | 1000 bytes each way | New application payload awaits board validation |
+| X.509 / SecP256r1MLKEM768 | Patched OpenSSL `s_server -rev` | 1000 bytes each way | New application payload awaits board validation |
+| MTC standalone / either group | Patched OpenSSL with `-mtc_id` and `-rev` | 1000 bytes each way | New application payload awaits board validation |
+| MTC landmark / either group | Patched OpenSSL with `-mtc_id` and `-rev` | 1000 bytes each way | New application payload awaits board validation |
 
 Python's linked OpenSSL can differ from the patched executable. The runner
 records both versions and the backend. Do not treat measurements across these

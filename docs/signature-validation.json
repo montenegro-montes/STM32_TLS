@@ -1,0 +1,149 @@
+{
+  "status": "HOST_AUTOMATIC_CREDENTIAL_PREPARATION_NOT_EXECUTED",
+  "latest_host_change": "Existing /opt/mtc/openssl.sh retained. Provider aliases/OIDs checked. All 18 profiles now include generated P-256; explicit v2 profile zero selects its material in firmware/X.509/MTC/server/analyzer, while v1 and legacy fixtures remain separate. Tests are prepared only; no build/Docker/tests/hardware execution for these changes. Recorded validation and source hashes below predate them.",
+  "build": {
+    "returncode": 0,
+    "toolchain": "arm-none-eabi-gcc (GNU Tools for STM32 14.3.rel1.20251027-0700) 14.3.1 20250623\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n",
+    "elf": "/private/tmp/stm32-signature-validated-arm/Release/wolfSSL_TLS13.elf",
+    "elf_sha256": "7749f17d51ede8f608243a5cb929d7ebced51ff71b8fe31b4a3c6733e4e939f6",
+    "flashed": false,
+    "hardware_validated": false,
+    "signature_public_header_sha256": "d4dba140728948510c57ab2708acf9f5452acc1781ef62f5160254ad8cef54d4"
+  },
+  "static_size_bytes": {
+    "text": 995568,
+    "data": 216,
+    "bss": 40576
+  },
+  "tests": {
+    "count": 138,
+    "passed": 138,
+    "log": "/tmp/stm32-signature-tests-final2.log"
+  },
+  "native_cryptographic_checks": [
+    {
+      "profile": "P-384/SHA-384",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=1\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "P-521/SHA-512",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=2\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "ML-DSA-44",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=3\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "ML-DSA-65",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=4\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "ML-DSA-87",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=5\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHA2-128s",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=6\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHA2-128f",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=7\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHA2-192s",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=8\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHA2-192f",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=9\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHA2-256s",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=10\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHA2-256f",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=11\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHAKE-128s",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=12\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHAKE-128f",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=13\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHAKE-192s",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=14\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHAKE-192f",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=15\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHAKE-256s",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=16\ntampered=-14613\nlandmark=0\n"
+    },
+    {
+      "profile": "SLH-DSA-SHAKE-256f",
+      "returncode": 0,
+      "stdout": "authority=0\ncredential=0 profile=17\ntampered=-14613\nlandmark=0\n"
+    }
+  ],
+  "baseline": {
+    "checks": 1593,
+    "failures": 0
+  },
+  "energy": {
+    "status": "ESTIMATED_ONLY",
+    "trigger_latency_calibrated": false,
+    "clock_drift_calibrated": false,
+    "hardware_retrigger_behavior_validated": false
+  },
+  "docker_executed": false,
+  "board_flashed": false,
+  "board_tls_executed": false,
+  "instrument_accessed": false,
+  "private_keys_generated_only_in_temporary_isolated_directory": true,
+  "fixture_bundle_manifest_sha256": "7a9bcb2b5b95cf0700f56d6fbdb96611e7baded07660dd815e74e90c56a8c0b3",
+  "source_sha256": {
+    "docker/Dockerfile": "4d437934223650969f85393a734fddee883e2b877588416568d1f0082458aacc",
+    "docker/entrypoint.py": "2bbaf42124c873038f5ce281c2649c8037a4a6eafed3e2954bc87cdf156d9560",
+    "docs/signature-campaigns.md": "190601d0cd7cf82223ebac5a5d4e541a92588f2151d1fb9f50fa6288fc76b1b9",
+    "firmware/wolfSSL_TLS13/Core/Inc/user_settings.h": "c5876528685e150d72d6e09d8a99f9b72fac1d52774c2bf99f376f84d4d69a04",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_signature.c": "eb3b46031130cfc1a963b27f47d841fd06cddcf4558f037b708a533afd83821f",
+    "firmware/wolfSSL_TLS13/mtc_core/mtc_signature.h": "e905e40bea5b2d153092e1db96f135e2ee67a81df94d4194e2f0730c4a3b0502",
+    "firmware/wolfSSL_TLS13/mtc_core/signature_material.c": "910655813bf48d507e2607bcf2ac5ec82f7b33cb5e115bffc54f4102bf3e1d66",
+    "firmware/wolfSSL_TLS13/mtc_core/signature_material.h": "2d350527410314dc4c78205582b2f78a0f41052f261ec7a53ae4439dc6bf640d",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/sha512.c": "2002e75cd99459c989a0ea6a339b7b3927069b5825b22eae423a18fac369ec60",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/wc_mldsa.c": "ba5df777fb13667540719d9354a571aaf9eccd932bcdda75e99e3c6bf3ebb53c",
+    "firmware/wolfSSL_TLS13/wolfcrypt_port/wc_slhdsa.c": "46c60ea0e5849f50150f36254d8b542bb01bd5062a701ba2d706b24738db5c58",
+    "host/build_firmware.py": "de2aa5a1296e3389f906372c6239794494e6f1b19d795cff1df49406696a3f9e",
+    "host/build_signature_crypto_harness.py": "3662100a27e6ff764ee6a4db41fa5355885d50b9dc4a1e5420ba3c9b23b7fad2",
+    "host/build_signature_fixtures.py": "a58daf0c60c50b5081b5817bd97c9ef6d996b9ec8bd34e7711f1204102795ceb",
+    "host/campaign_phase_energy.py": "3a35ea85cc83c0a474557580a085b832da644535e187bbe587aed87d7b17af00",
+    "host/signature_crypto_harness.c": "51188613d666950c5173a68cb2e7962e5f3012f742d1f0da9ff6149b71228286",
+    "host/signature_fixtures.py": "9a8a922e8cff4ce909239eda1dca5b8d5f19d2434c99e24715f3a7b57250d8ab",
+    "host/signature_harness_stubs.h": "b9d948646ca521caac05031ad91acff3f7dc19cab62238612bf7c2dea7284f82",
+    "host/signature_profiles.py": "20d72668312c15b53b1dedd6932a34e4709dac1985fcd75028b7bf7f6a439e87",
+    "host/test_signature_campaigns.py": "7ba5c4dbb9b72728a5c85e8763c6ac6f6bbc9d0630f1838e6693996e5be748ee",
+    "host/test_tls_pcap_analyzer.py": "d9b487d39a1ed505501620d1b71b28b8ece2d045d3b77e641f48b74f562b29a4"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "status": "PREPARED_NOT_EXECUTED",
+  "depth_definition": "Total certificates including root and server",
+  "default_depth": 3,
+  "supported_selections": [2, 3, 4],
+  "wire_certificate_counts": {"2": 1, "3": 2, "4": 3},
+  "root_on_wire": false,
+  "client_trust": "Existing profile root only; fresh context and CertManager per attempt",
+  "constants": ["root certificate", "server private key", "signature profile", "KEX group", "TLS suite"],
+  "prepared_checks": [
+    "Pinned root/server private-to-public key correspondence",
+    "OpenSSL path validation during D3/D4 generation",
+    "Docker TLS D2/D3/D4 with verification enabled and default CA path/store disabled",
+    "Docker TLS rejection with each intermediate omitted",
+    "PCAP certificate order/count/hash/root exclusion",
+    "STM32 positive and missing-intermediate manual sequence in README"
+  ],
+  "executed_in_this_change": [],
+  "stm32_handshakes_verified": false,
+  "firmware_build_verified": false,
+  "energy_verified": false,
+  "reason": "Existing operator-execution boundary retained; source inspection/editing only"
+}

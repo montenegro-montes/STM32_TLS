@@ -1,9 +1,89 @@
 # Saved-run TLS, trace and acquisition analysis
 
+## Detailed operation analysis
+
+The existing commands now also read the detailed RAM-span extension:
+
+```sh
+./bin/stm32-analyze artifacts/pcap/campaign-ID/campaign-ID-measured-0001.pcap artifacts/pcap/campaign-ID/campaign-ID-measured-0001.keylog --json artifacts/analysis/attempt.json
+./bin/stm32-analyze --campaign-dir artifacts/pcap/campaign-ID --csv artifacts/analysis/campaign-ID.csv
+```
+
+Replace ID with the saved campaign identifier. This is offline analysis only;
+no firmware build/flash, Docker startup, UART access, credential generation or
+new acquisition is performed. Existing reports, captures and campaign files
+are not overwritten; choose a new JSON/CSV destination for another report.
+
+For one attempt, the text shows phase energy and operation calls, elapsed ms,
+attributable bytes, raw mJ and separately adjusted estimated mJ. JSON preserves
+the individual `operations.spans`, including parent IDs, certificate positions,
+algorithms, raw results, validity and resolution/unavailability reasons.
+Counter snapshots have no execution duration or energy. Old firmware reports
+NOT_INSTRUMENTED instead of invented zero-cost operations. Legacy PING/PONG and
+the newer 1000-byte exchange are both supported. Legacy aliases stay in JSON;
+the text displays the post-connect checks interval only once.
+
+Source UART fragments are revalidated and reassembled, including exact attempt,
+boot/session IDs, indices, types and parent containment. The analyzer does not
+trust a previously generated operation-metrics CSV as raw evidence. For older
+persistent Docker campaigns it recovers the prepared signature bundle even
+when `docker exec` has no mount flags; existing public-file/manifest pins still
+apply. It refuses to guess a missing D=3/4 chain sidecar.
+
+The captures CSV remains one row per attempt, retaining warmups and errors.
+It adds operation/energy/adjustment statuses and reasons, firmware/clock, whole
+TLS-connection callback bytes, separate physical UART bytes, and columns such
+as `stm32_op_ecdhe_keygen_duration_ns`, `stm32_op_certificate_verify_processing_calls`,
+`stm32_op_signature_verify_api_energy_j`, and
+`stm32_op_signature_verify_api_energy_adjusted_estimated_j`.
+Coarse energy columns use `stm32_phase_NAME_energy_estimated_j` (and a separate
+adjusted suffix). Numeric source times remain integer ns; empty cells mean
+missing/not applicable, not zero. Signature, D, TLS case/group and firmware
+remain associated with the campaign; incompatible configurations are rejected.
+
+The statistics CSV keeps measured, valid, accepted handshakes with analyzer
+PASS only. Calls of one operation are summed within a connection only when
+their windows are disjoint; nested/overlapping calls have null aggregate
+duration/energy while individual spans remain in JSON. Never sum different
+operation categories or their parent phases. A shared whole-campaign current
+total appears only once in the campaign statistics row, never in a selected
+handshake field or as a per-operation value.
+
+All selected windows in a campaign reuse verified current samples, with one
+integration pass per raw/adjusted mapping rather than per PCAP. Capture
+metadata, sample hashes, origin/clock association and sample resolution are
+checked. Short/gapped/out-of-range windows retain null energy. The archived
+calibration SHA-256, coefficients and meter/clock/voltage/rate must agree with
+the saved campaign. Today's latest calibration is not substituted. An invalid
+adjustment leaves adjusted energy unavailable while raw estimates can remain
+available. This checks the archived provisional fit and its identity; it does
+not refit or physically recalibrate the instrument. Incomplete/manual current
+captures remain unavailable in this offline analyzer.
+
+The supply voltage is the configured VOUT reference, not simultaneous sampled
+voltage. Neither PCAP timing nor callback duration is exclusive MCU crypto or
+physical UART time. The existing handshake-instrumentation document describes
+the source boundaries and hardware limitations.
+
+Offline regression checks:
+
+Recorded outcomes are in [analyzer-operation-validation.json](analyzer-operation-validation.json):
+66 focused tests passed; an existing campaign reanalyzed as 11 TLS PASS captures,
+one warmup retained and ten measured samples eligible. Its raw/adjusted mean
+handshake energy estimates were reproduced. Those older captures correctly
+report NOT_INSTRUMENTED for new operation spans. New-format behavior is tested
+with synthetic fixtures; a new firmware board capture remains pending.
+
+```sh
+cd host
+python3 -m unittest test_analysis_operations test_campaign_analysis test_client_metrics test_acquisition_analysis test_tls_pcap_analyzer test_phase_energy test_signature_setup test_campaigns
+```
+
 The command is `bin/stm32-analyze`. It preserves existing TLS validation checks
 and automatically includes available whole-acquisition power/energy estimates.
-The agent has prepared source/tests but has not executed the analyzer or tests,
-connected to hardware, run Docker or recomputed any real acquisition.
+Offline tests and saved-capture analysis have run; no live hardware, Docker or
+instrument acquisition was used for this validation. Updated GPIO-origin
+campaigns can additionally provide [estimated phase energy](signature-campaigns.md).
 
 ## Manual commands
 
@@ -130,3 +210,56 @@ python3 -m unittest discover -s host -p 'test_acquisition_analysis.py'
 python3 -m unittest discover -s host -p 'test_tls_pcap_analyzer.py'
 python3 -m unittest discover -s host -p 'test_phase_energy.py'
 ```
+
+## Consecutive campaigns
+
+Campaign summaries are in `artifacts/measurement/campaign-ID/campaign.json` and
+`attempts.csv`. Warmups and errors are retained; only successful measured full
+handshakes enter statistics. The existing analyzer can still inspect individual
+phase-named PCAP/keylog pairs in `artifacts/pcap/campaign-ID/` with their host
+records. When the host attempt has no individual `power_capture`, the analyzer
+looks for its parent `campaign.json`. It validates campaign identity, unique
+attempt membership/index/phase, the PCAP hash, capture metadata and raw-file
+hashes before integrating the shared current stream. Complete automatic captures
+remain available in the JSON report, including warmups, pauses and setup.
+The per-attempt text output omits this shared campaign total because it is
+not the energy of an individual handshake.
+Missing/incomplete/manual captures or mismatches remain UNAVAILABLE.
+When a preserved campaign GPIO origin, compatible MCU clocks and verified
+samples are available, the analyzer estimates per-attempt phase energy from
+that same current stream. It preserves raw mapping and the campaign's selected
+archived offset/scale adjustment separately. These are provisional estimates,
+not independently validated absolute alignment. Without the required origin,
+trace or sample coverage, phase/operation energy remains null with a reason.
+See [campaign boundaries](tls-campaigns.md).
+
+## Analyze a campaign folder into two CSV files
+
+Use `--campaign-dir` with a directory containing one or more `campaign-<id>`
+PCAP subdirectories. The search is recursive; only campaign-named `.pcap` files
+are selected. Each must have a same-stem `.keylog` and a matching host record and
+campaign result. The existing single-PCAP TLS checks are reused. This is offline
+analysis; it does not start TLS, Docker, serial access or power acquisition.
+
+```sh
+./bin/stm32-analyze --campaign-dir artifacts/pcap --csv artifacts/analysis/campaign-analysis.csv
+```
+
+The command writes `campaign-analysis-captures.csv` and
+`campaign-analysis-statistics.csv` beside the specified base path. The captures
+CSV has one row per PCAP with TLS status, packet and certificate sizes, handshake
+message sizes, host PCAP timing in nanoseconds, STM32 trace intervals, and the
+campaign's self-reported MCU connect-loop duration in milliseconds. Paths inside
+the checkout start at `artifacts/`. Warmups and errors stay visible.
+
+The statistics CSV has one `campaign` row per campaign for attempt counts and
+validated whole-campaign acquisition energy when available. Its `statistic` rows
+have one row per metric and campaign, with sample count, mean, median, minimum,
+maximum, sample standard deviation and interpolated 95th percentile. Only
+measured full handshakes with accepted TLS, scenario PASS and analyzer PASS
+contribute. Missing values remain empty; a measured zero stays zero. Inclusive
+STM32 phases are reported separately and are never added together. Campaign
+energy is never treated as a per-handshake value. Existing output paths are
+refused to preserve earlier reports. The command returns nonzero when a capture
+could not receive TLS PASS; the captures CSV records every discovered attempt
+and the reason for each analysis error.

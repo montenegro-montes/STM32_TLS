@@ -1,27 +1,33 @@
 # Optional PF13/TGI synchronization
 
-These source changes are prepared for operator verification. The agent has not
-run project commands, tests, Docker, serial access, firmware builds or hardware.
-Existing successful runs remain evidence of the earlier software workflow.
+This document describes `--legacy-reset`. The default launcher now uses
+[consecutive campaigns](tls-campaigns.md), with optional automatic acquisition
+and per-handshake GPIO pulses. Updated firmware supports a retained GPIO origin
+for [estimated phase energy](signature-campaigns.md); legacy single-attempt
+alignment metadata cannot be reused for campaign pulses.
+
+
+Offline tests and ARM builds are recorded in the validation files. The new
+firmware has not been flashed or validated on physical hardware by the agent.
 
 ## Choose a mode
 
 Default software capture keeps the existing operation and needs no GPIO cable:
 
 ```sh
-./bin/stm32-measure
+./bin/stm32-measure --legacy-reset
 ```
 
 Without the meter, keep TLS evidence and timing:
 
 ```sh
-./bin/stm32-measure --no-meter
+./bin/stm32-measure --legacy-reset --no-meter
 ```
 
 To request the additional GPIO synchronization:
 
 ```sh
-./bin/stm32-measure --sync-gpio
+./bin/stm32-measure --legacy-reset --sync-gpio
 ```
 
 Alternatively toggle **s. Toggle optional GPIO synchronization** between runs.
@@ -44,6 +50,7 @@ For the configured NUCLEO-L4R5ZI-P connection:
 ```text
 Nucleo D7 / PF13 (CN10 pin 2) ------ STLINK-V3PWR TGI
 Nucleo GND ----------------------- STLINK-V3PWR GND
+Nucleo 3V3 (PF13 VDDIO reference) -- STLINK-V3PWR TVCC / T_VCC
 ```
 
 The boards need a common ground. If the existing power return already joins

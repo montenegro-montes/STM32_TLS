@@ -1,5 +1,11 @@
 # Reset-driven TLS and energy workflow
 
+This document describes `--legacy-reset`. The default launcher now uses
+[consecutive campaigns](tls-campaigns.md), with manual instrument acquisition
+and a different per-handshake GPIO pulse. Do not reuse single-edge alignment
+metadata for campaign pulses.
+
+
 ## Status and boundary
 
 Source files are prepared, not executed. The agent has not built/flashed firmware,
@@ -51,13 +57,13 @@ Use the existing Python environment with pyserial and stm32-lab dependencies.
 No dependency installation is attempted. From the repository root, run manually:
 
 ```sh
-sh ./bin/stm32-measure --no-meter
+sh ./bin/stm32-measure --legacy-reset --no-meter
 ```
 
 Optional explicit port and existing image:
 
 ```sh
-sh ./bin/stm32-measure --no-meter --port /dev/cu.usbmodem103 --image YOUR_EXISTING_IMAGE
+sh ./bin/stm32-measure --legacy-reset --no-meter --port /dev/cu.usbmodem103 --image YOUR_EXISTING_IMAGE
 ```
 
 `--no-meter` skips instrument discovery, commands, capture and export prompts.
@@ -156,7 +162,7 @@ the menu. Supply configuration and wiring are operator responsibilities.
 From the repository root, with the existing Python environment active:
 
 ```sh
-sh ./bin/stm32-measure --port /dev/cu.BOARD_UART --meter-port /dev/cu.METER_PWR
+sh ./bin/stm32-measure --legacy-reset --port /dev/cu.BOARD_UART --meter-port /dev/cu.METER_PWR
 ```
 
 Replace both example paths with the actual ports, or omit both for automatic
@@ -229,7 +235,7 @@ located by the analyzer.
 For an export from another acquisition workflow, select:
 
 ```sh
-sh ./bin/stm32-measure --meter-backend external
+sh ./bin/stm32-measure --legacy-reset --meter-backend external
 ```
 
 Choose TLS, start acquisition in the meter software when prompted, then confirm.
@@ -303,7 +309,7 @@ Use menu option `d` between attempts to repeat device setup or choose no-meter
 mode. For a controlled comparison, keep the same UART explicitly:
 
 ```sh
-sh ./bin/stm32-measure --no-meter --port /dev/cu.YOUR_BOARD_UART
+sh ./bin/stm32-measure --legacy-reset --no-meter --port /dev/cu.YOUR_BOARD_UART
 ```
 
 No acquisition starts before READY. Supply failures and absent READY are
