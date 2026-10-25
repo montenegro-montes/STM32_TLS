@@ -437,7 +437,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
     campaign = getattr(args, 'campaign', None)
     capture_campaign_id = campaign['campaign_id'] if campaign is not None else None
     if capture_campaign_id is not None:
-        capture_dir = capture_directory(ROOT / 'artifacts', capture_campaign_id)
+        capture_dir = capture_directory(ROOT / 'artifacts', capture_campaign_id,
+                                        getattr(args, 'campaign_artifact_label', None))
     else:
         capture_dir, _ = index_legacy_pcaps(ROOT / 'artifacts')
     capture = PacketCapture(capture_dir, attempt_id)
@@ -815,7 +816,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
         if record['tls_keylog'] and record['tls_keylog']['bytes']:
             try:
                 linked = link_attempt_keylog(ROOT / 'artifacts', attempt_id, keylog,
-                                             campaign_id=capture_campaign_id)
+                                             campaign_id=capture_campaign_id,
+                                             label=getattr(args, 'campaign_artifact_label', None))
                 record['tls_keylog']['pcap_neighbor'] = str(linked)
             except (OSError, ValueError) as exc:
                 record['tls_keylog']['index_error'] = str(exc)

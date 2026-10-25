@@ -1,6 +1,7 @@
 """Analyze saved TLS/PCAP evidence, STM32 reports and available acquisition energy."""
 import argparse
 import base64
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -9,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import uuid
 from acquisition_analysis import analyze_acquisition, print_acquisition
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -523,13 +525,19 @@ def main(argv=None, *, return_result=False):
                         help='relocated directory containing capture.json and matching power files')
     args = parser.parse_args(argv)
     if args.campaign_dir:
-        if (args.pcap or args.keylog or not args.csv or args.json or args.record or
+        if (args.pcap or args.keylog or args.json or args.record or
                 args.power_dir or args.case or args.group or args.scenario):
-            parser.error('--campaign-dir requires --csv BASE and cannot be combined with PCAP, keylog, --json, --record, --power-dir, --case, --group or --scenario')
+            parser.error('--campaign-dir cannot be combined with PCAP, keylog, --json, --record, --power-dir, --case, --group or --scenario')
+        descriptive_name = args.csv is None
+        if args.csv is None:
+            label = re.sub(r'[^A-Za-z0-9_-]+', '-', args.campaign_dir.name) or 'campaigns'
+            stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+            args.csv = ROOT / 'artifacts' / 'analysis' / (label+'-'+stamp+'-'+uuid.uuid4().hex[:8]+'.csv')
         from campaign_analysis import analyze_campaign_folder
-        return analyze_campaign_folder(args.campaign_dir, args.csv, main, args.fixtures)
+        return analyze_campaign_folder(args.campaign_dir, args.csv, main, args.fixtures,
+                                       descriptive_name=descriptive_name)
     if not args.pcap or not args.keylog or args.csv:
-        parser.error('provide PCAP KEYLOG, or --campaign-dir FOLDER --csv BASE')
+        parser.error('provide PCAP KEYLOG, or --campaign-dir FOLDER [--csv BASE]')
     try:
         if not args.pcap.is_file() or not args.keylog.is_file():
             raise ValueError('PCAP and TLS key log must exist')

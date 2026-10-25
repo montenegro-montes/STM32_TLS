@@ -10,7 +10,7 @@ import tempfile
 from acquisition_analysis import analyze_acquisition
 from analysis_operations import read_details, operation_report, phase_reports, flatten_operations
 
-ATTEMPT = re.compile(r'^campaign-([0-9a-f]{16})-(warmup|measured)-[0-9]{4}$')
+ATTEMPT = re.compile(r'^campaign-([0-9a-f]{16})(?:-(?:x509|mtcStandalone|mtcLandmark)-[A-Za-z0-9_-]+)?-(warmup|measured)-[0-9]{4}$')
 CAPTURE_BASE = ('campaign_id', 'attempt_id', 'phase', 'index', 'case', 'group',
                 'scenario', 'pcap', 'keylog', 'host_record', 'analysis_status', 'error',
                 'scenario_passed', 'handshake_success', 'statistic_eligible', 'signature_profile','x509_depth','x509_omit_intermediate',
@@ -103,7 +103,27 @@ def output_paths(base):
             base.with_name(stem + '-statistics' + suffix))
 
 
-def analyze_campaign_folder(folder, output, analyze_one, fixtures=None):
+def descriptive_report_base(base, campaigns):
+    """Label automatic reports without changing campaign association IDs."""
+    labels = []
+    modes = {'x509': 'x509', 'mtc-standalone': 'mtcStandalone',
+             'mtc-landmark': 'mtcLandmark'}
+    for row in campaigns:
+        parts = (modes.get(row.get('case'), 'unknownMode'),
+                 row.get('group') or 'unknownKEM',
+                 row.get('signature_profile') or 'unknownSignature')
+        labels.append('-'.join(re.sub(r'[^A-Za-z0-9_-]+', '-', part).strip('-')
+                               for part in parts))
+    labels = sorted(set(labels))
+    label = labels[0] if len(labels) == 1 else 'mixedConfigurations'
+    base = Path(base)
+    prefix, stamp, unique = base.stem.rsplit('-', 2)
+    if prefix.endswith('-' + label):
+        return base
+    return base.with_name(f'{prefix}-{label}-{stamp}-{unique}{base.suffix}')
+
+
+def analyze_campaign_folder(folder, output, analyze_one, fixtures=None, *, descriptive_name=False):
     from tls_pcap_analyzer import ROOT, resolve_record_path
     folder = Path(folder)
     captures_path, statistics_path = output_paths(output)
@@ -216,6 +236,9 @@ def analyze_campaign_folder(folder, output, analyze_one, fixtures=None):
             if item.get('campaign_id')==campaign_id:
                 item.update(signature_profile=signature,x509_depth=depth,x509_omit_intermediate=omitted,
                             case=case,group=group,scenario=scenario,firmware_sha256=next(iter(firmwares),None))
+    if descriptive_name:
+        output = descriptive_report_base(output, [row for row in stats if row['row_type'] == 'campaign'])
+        captures_path, statistics_path = output_paths(output)
     metric_names = sorted({name for row in attempts for name in row['_metrics']})
     reports = ((captures_path, CAPTURE_BASE + tuple(metric_names),
                 [dict(row, **row['_metrics']) for row in attempts]),

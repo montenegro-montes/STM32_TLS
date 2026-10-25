@@ -31,7 +31,7 @@ from stlink_v3pwr import STLinkCapture
 from stlink_ports import (macos_stlink_ports, identify_ports, v3pwr_candidates,
                           board_uart_candidates, discover_power_roles)
 from prepare_run import atomic_text
-from pcap_layout import campaign_attempt_id
+from pcap_layout import campaign_attempt_id, campaign_label, campaign_name
 from signature_profiles import PROFILES, profile as signature_profile
 from signature_fixtures import selected_fixture
 from signature_setup import (restore_bundle, prepare_credentials, build_instructions,
@@ -345,7 +345,8 @@ def prepare_server(scenario, args, directory, index=1):
     firmware_id = 'sha256:' + hashlib.sha256(args.elf.read_bytes()).hexdigest()
     attempt_id = directory.name + f'-a{index:04d}'
     if getattr(args, 'campaign', None) is not None:
-        attempt_id = campaign_attempt_id(args.campaign['campaign_id'], index, args.warmups)
+        attempt_id = campaign_attempt_id(args.campaign['campaign_id'], index, args.warmups,
+                                         getattr(args, 'campaign_artifact_label', None))
     command = ['docker', 'run', '--rm', '--init', '--stop-timeout', '5', '--name', name,
                '-p', '127.0.0.1:4443:4443', '-e', 'LAB_IMAGE_ID=' + image, *mounts,
                '-v', str(results) + ':/results', image, '--case', case, '--group', group,
@@ -376,8 +377,8 @@ def main():
     parser.add_argument('--no-auto-sync',action='store_true',
                         help='skip automatic calibration discovery/acquisition; preserve unadjusted phase estimates')
     parser.add_argument('--legacy-reset', action='store_true', help='use the historical one-selection workflow')
-    parser.add_argument('--warmups', type=int, default=1)
-    parser.add_argument('--handshakes', type=int, default=10, help='measured attempts, never replacement retries')
+    parser.add_argument('--warmups', type=int, default=5)
+    parser.add_argument('--handshakes', type=int, default=30, help='measured attempts, never replacement retries')
     parser.add_argument('--handshake-timeout', type=float, default=30,
                         help='target total attempt and between-attempt GO timeout, seconds (1..300)')
     parser.add_argument('--campaign-id', help='16 hexadecimal characters; otherwise generate a fresh ID')
@@ -666,7 +667,8 @@ def main():
             run_id = 'measure-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6]
             if not args.legacy_reset:
                 args.current_campaign_id = (args.campaign_id or uuid.uuid4().hex[:16]).lower()
-                run_id = 'campaign-' + args.current_campaign_id
+                args.campaign_artifact_label = campaign_label(scenario[1], scenario[2], signature_profile(args.signature).name)
+                run_id = campaign_name(args.current_campaign_id, args.campaign_artifact_label)
             directory = artifacts / 'measurement' / run_id
             try:
                 directory.mkdir(mode=0o700, parents=True, exist_ok=False)

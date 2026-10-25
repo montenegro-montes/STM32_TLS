@@ -54,7 +54,7 @@ class CampaignCapture:
                                       self.args.meter_rate, trigger_mode='hardware')
             self.probe.info.update(campaign_id=self.args.current_campaign_id, role='pre-campaign GPIO probe')
             self.probe.prepare(confirm_power_on=self.confirm_power_on)
-            probe = ProbeOnly(self.probe, True, 'campaign-'+self.args.current_campaign_id+'-probe',
+            probe = ProbeOnly(self.probe, True, self.directory.name+'-probe',
                               time.monotonic()+15)
             self.probe_control = probe
             deadline = time.monotonic()+15
