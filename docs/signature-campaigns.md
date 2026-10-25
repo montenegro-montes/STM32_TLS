@@ -7,7 +7,7 @@ Menu `a` selects authentication separately from the TLS/KEM option. Profiles are
 - P-256/SHA-256 (new isolated credentials, generated through Docker too).
 - P-384/SHA-384 and P-521/SHA-512.
 - ML-DSA-44, ML-DSA-65 and ML-DSA-87.
-- All twelve SLH-DSA variants: SHA2/SHAKE, 128/192/256, s/f.
+- Six SLH-DSA variants: SHA2/SHAKE, 128/192/256, s only.
 
 For every profile the root, MTC authority, cofirmant and server use the same
 selected algorithm. This provides a controlled profile comparison; independently
@@ -15,7 +15,7 @@ mixing algorithms for these roles is not a menu feature. MTC still requires
 native TLS CertificateVerify and Finished after credential verification. Merkle
 hashing remains SHA-256 and key exchange remains P-256 or SecP256r1MLKEM768.
 Selecting a signature never silently changes KEX or falls back to P-256.
-`--prepare-signatures all` includes all 18 profiles, starting with P-256.
+`--prepare-signatures all` includes all 12 profiles, starting with P-256.
 Historical P-256 keys, certificates and firmware fixture headers are preserved;
 the legacy reset workflow can still use that reference. Normal campaigns use
 the generated bundle for every signature, including P-256.

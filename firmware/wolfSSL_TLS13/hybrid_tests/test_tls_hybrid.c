@@ -31,6 +31,7 @@ extern UartTlsIo lab_uart; /* Reuse the baseline IRQ context; run one test at a 
 volatile uint32_t tls_hybrid_group_ok = 0, tls_hybrid_application_ok = 0;
 volatile uint32_t tls_hybrid_passed = 0;
 char tls_hybrid_group[48];
+volatile uint32_t tls_hybrid_use_x25519 = 0;
 
 #if defined(WOLFSSL_HAVE_MLKEM) && defined(WOLFSSL_PQC_HYBRIDS)
 #if defined(NO_CERTS) || defined(NO_ASN_TIME)
@@ -68,6 +69,11 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     unsigned int offset;
     uint32_t start;
     int groups[1] = {WOLFSSL_SECP256R1MLKEM768};
+#ifdef HAVE_CURVE25519
+    if (tls_hybrid_use_x25519) groups[0] = WOLFSSL_X25519MLKEM768;
+#else
+    if (tls_hybrid_use_x25519) return -13006;
+#endif
     PHASE_BEGIN();
     tls_hybrid_result = -999; tls_hybrid_error = 0; tls_hybrid_done = 0;
     tls_hybrid_group_ok = tls_hybrid_application_ok = tls_hybrid_passed = 0;
@@ -123,7 +129,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     ret = wolfSSL_set_groups(ssl, groups, 1);
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
-    { LAB_SCOPE(scope, LAB_M_EPHEMERAL_SETUP, 0, 65535u); ret = wolfSSL_UseKeyShare(ssl, WOLFSSL_SECP256R1MLKEM768); (void)LAB_RETURN(scope, ret); }
+    { LAB_SCOPE(scope, LAB_M_EPHEMERAL_SETUP, 0, 65535u); ret = wolfSSL_UseKeyShare(ssl, (word16)groups[0]); (void)LAB_RETURN(scope, ret); }
     if (ret != WOLFSSL_SUCCESS) { tls_hybrid_error = ret; goto cleanup; }
     PHASE_NEXT(6);
     tls_hybrid_stage = 6;
@@ -145,7 +151,7 @@ int tls_hybrid_run(UART_HandleTypeDef* uart)
     PHASE_NEXT(7);
     tls_hybrid_stage = 7;
     copy_name(tls_hybrid_group, sizeof(tls_hybrid_group), wolfSSL_get_curve_name(ssl));
-    if (strcmp(tls_hybrid_group, "SecP256r1MLKEM768") != 0) {
+    if (strcmp(tls_hybrid_group, tls_hybrid_use_x25519 ? "X25519MLKEM768" : "SecP256r1MLKEM768") != 0) {
         result = -13006; goto cleanup;
     }
     tls_hybrid_group_ok = 1;

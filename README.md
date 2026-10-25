@@ -661,7 +661,7 @@ server key, firmware, warmup policy and acquisition settings. Do not pool
 different D values. These checks are prepared for operator execution; the code
 change itself does not claim the board has passed them.
 
-All 18 profiles are generated uniformly, including a new isolated P-256/SHA-256
+All 12 profiles are generated uniformly, including a new isolated P-256/SHA-256
 profile. Normal campaigns use these generated credentials for X.509 and MTC.
 The original P-256 reference files are preserved for the legacy workflow.
 An older bundle without `profile-00` is retained and a fresh complete bundle is

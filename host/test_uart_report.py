@@ -4,6 +4,19 @@ from uart_frames import Decoder, REPORT, encode, parse_report, trace_complete
 
 
 class ReportProtocolTests(unittest.TestCase):
+
+    def test_x25519_group_reports_and_unknown_group_rejection(self):
+        for mode in (3, 9, 13):
+            payload = bytearray(44)
+            payload[16] = 1
+            payload[17] = mode
+            payload[29] = 3
+            self.assertEqual(parse_report(bytes(payload))['group'], 3)
+            payload[29] = 4
+            with self.assertRaisesRegex(ValueError, 'Invalid client group'):
+                parse_report(bytes(payload))
+
+
     def test_optional_gpio_event_preserves_report_header_format(self):
         header = (bytes(16) + bytes((1, 2, 1, 1)) + bytes(4) + bytes((1,)) +
                   (120000000).to_bytes(4, 'big') + bytes((1, 0)) + bytes(4) + bytes(8) + bytes((0,)))

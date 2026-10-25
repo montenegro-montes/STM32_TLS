@@ -83,6 +83,9 @@ static int wait_selection(UART_HandleTypeDef *uart)
     if (lab_clock_reference_enabled()) mask |= 0x2000u;
 #if defined(WOLFSSL_HAVE_MLKEM) && defined(WOLFSSL_PQC_HYBRIDS)
     mask |= 0x02a0u;
+#if defined(HAVE_CURVE25519) && !defined(WOLFSSL_NO_ML_KEM_768)
+    mask |= 0x8000u; /* Choices 11..13; low bits are already capability flags. */
+#endif
 #endif
     if (uart_tls_io_start(&lab_uart, uart) != HAL_OK) return -16001;
     for (unsigned int i = 0; i < 2u; ++i) {
@@ -114,8 +117,8 @@ static int wait_selection(UART_HandleTypeDef *uart)
             if (length >= 17u) memcpy(reply,lab_uart.frame_out+9,8);
             if ((length!=27u && length!=28u) || memcmp(lab_uart.frame_out,nonce,8) ||
                 lab_uart.frame_out[8]!=(length==27u?1u:2u) || lab_uart.frame_out[17]<1u ||
-                lab_uart.frame_out[17]>10u ||
-                !(mask & (1u<<(lab_uart.frame_out[17]-1u))) ||
+                lab_uart.frame_out[17]>13u ||
+                !(mask & (lab_uart.frame_out[17]>=11u ? 0x8000u : (1u<<(lab_uart.frame_out[17]-1u)))) ||
                 get16(lab_uart.frame_out+18)>32u || !get16(lab_uart.frame_out+20) ||
                 (uint32_t)get16(lab_uart.frame_out+18)+get16(lab_uart.frame_out+20)>128u ||
                 get32(lab_uart.frame_out+22)<1000u || get32(lab_uart.frame_out+22)>300000u ||
@@ -191,9 +194,9 @@ static int wait_selection(UART_HandleTypeDef *uart)
         }
         if (type != LAB_RUNTIME_SELECT || (length != 10u && length != 11u) ||
             memcmp(lab_uart.frame_out, nonce, 8) || lab_uart.frame_out[8] != 1u ||
-            lab_uart.frame_out[9] < 1u || lab_uart.frame_out[9] > 10u ||
+            lab_uart.frame_out[9] < 1u || lab_uart.frame_out[9] > 13u ||
             (length == 11u && (lab_uart.frame_out[10] != 1u || !sync_started)) ||
-            !(mask & (1u << (lab_uart.frame_out[9] - 1u)))) {
+            !(mask & (lab_uart.frame_out[9]>=11u ? 0x8000u : (1u << (lab_uart.frame_out[9] - 1u))))) {
             ++lab_uart.stale_frames; continue;
         }
         lab_runtime_choice = lab_uart.frame_out[9];
@@ -217,14 +220,15 @@ static int run_selected(UART_HandleTypeDef *uart, LabRuntimeFinish finish)
         result = test_tls_verification_run(uart);
         mode = 2; group = 1; scenario = (uint8_t)tls_verify_executed_case;
         passed = (uint8_t)(tls_verify_done && tls_verify_passed);
-    } else if (lab_runtime_choice == 6u) {
+    } else if (lab_runtime_choice == 6u || lab_runtime_choice == 11u) {
+        tls_hybrid_use_x25519 = (lab_runtime_choice == 11u);
         result = tls_hybrid_run(uart);
-        mode = 3; group = 2; scenario = 255;
+        mode = 3; group = tls_hybrid_use_x25519 ? 3 : 2; scenario = 255;
         passed = (uint8_t)(tls_hybrid_done && tls_hybrid_passed);
     } else {
-        MtcNetworkGroup requested = (lab_runtime_choice == 8u || lab_runtime_choice == 10u)
+        MtcNetworkGroup requested = lab_runtime_choice >= 12u ? MTC_NETWORK_X25519_HYBRID : (lab_runtime_choice == 8u || lab_runtime_choice == 10u)
                                     ? MTC_NETWORK_HYBRID : MTC_NETWORK_P256;
-        if (lab_runtime_choice <= 8u) {
+        if (lab_runtime_choice <= 8u || lab_runtime_choice == 12u) {
             result = mtc_network_fixture_run(uart, requested); mode = 9;
         } else {
             result = mtc_network_landmark_fixture_run(uart, requested); mode = 13;
@@ -233,10 +237,10 @@ static int run_selected(UART_HandleTypeDef *uart, LabRuntimeFinish finish)
         passed = (uint8_t)(mtc_net_done && mtc_net_passed);
     }
     unsafe_attempt=(uint8_t)(lab_uart.rx_fault || lab_uart.overflow_count ||
-        (lab_runtime_choice>=7u && !mtc_net_cleanup_ok) ||
+        (lab_runtime_choice>=7u && lab_runtime_choice!=11u && !mtc_net_cleanup_ok) ||
         (lab_runtime_choice<=5u && tls_verify_cleanup_error) ||
         (lab_runtime_choice==1u && lab_tls_stage==12) ||
-        (lab_runtime_choice==6u && tls_hybrid_stage==12));
+        ((lab_runtime_choice==6u || lab_runtime_choice==11u) && tls_hybrid_stage==12));
     if(unsafe_attempt && !result){result=-16013;passed=0u;}
     finish(mode, group, scenario, passed, result);
     lab_runtime_result = result; lab_runtime_done = 1;
@@ -307,7 +311,7 @@ int lab_runtime_run(UART_HandleTypeDef *uart, LabRuntimeFinish finish)
         ret=run_selected(uart,finish);
         lab_runtime_handshake_finish();attempt_active=0u;lab_energy_handshake_level(0u);
         if(lab_runtime_choice<=5u) {ssl_error=tls_verify_actual_error;handshake_ok=tls_verify_handshake_ok;}
-        else if(lab_runtime_choice==6u) {ssl_error=tls_hybrid_error;handshake_ok=tls_hybrid_handshake_ok;}
+        else if(lab_runtime_choice==6u || lab_runtime_choice==11u) {ssl_error=tls_hybrid_error;handshake_ok=tls_hybrid_handshake_ok;}
         else {ssl_error=mtc_net_native_error;handshake_ok=mtc_net_handshake_ok;}
         memcpy(row,campaign+9,8);put16(row+8,index);row[10]=measured;
         row[11]=(uint8_t)lab_runtime_choice;row[12]=ret==0;row[13]=handshake_ok!=0;

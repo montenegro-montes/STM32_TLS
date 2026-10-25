@@ -22,6 +22,7 @@
 
 /* Cryptography */
 #define HAVE_ECC
+#define HAVE_CURVE25519
 #define HAVE_AESGCM
 #define WOLFSSL_SHA256
 
@@ -40,9 +41,16 @@
 #define WOLFSSL_HAVE_SLHDSA
 #define WOLFSSL_SLHDSA_SHA2
 #define WOLFSSL_SLHDSA_VERIFY_ONLY
+/* Exclude fast parameter sets for both SHAKE and SHA2 from the firmware. */
+#define WOLFSSL_SLHDSA_PARAM_NO_128F
+#define WOLFSSL_SLHDSA_PARAM_NO_192F
+#define WOLFSSL_SLHDSA_PARAM_NO_256F
+#define WOLFSSL_SLHDSA_PARAM_NO_SHA2_128F
+#define WOLFSSL_SLHDSA_PARAM_NO_SHA2_192F
+#define WOLFSSL_SLHDSA_PARAM_NO_SHA2_256F
 /* MTC standalone carries two SLH-DSA cosignatures in one credential. */
 #define MAX_CERT_WIRE_SZ 131072
-/* Three on-wire X.509 certificates can each carry an SLH-DSA-256f signature. */
+/* Three on-wire X.509 certificates can each carry an SLH-DSA-256s signature. */
 #define MAX_HANDSHAKE_SZ 196608
 #define NO_RSA
 #define NO_DH

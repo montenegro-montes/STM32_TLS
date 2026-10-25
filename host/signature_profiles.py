@@ -24,10 +24,14 @@ PROFILES = [
     *[SignatureProfile(i+3, 'ML-DSA-'+level, 'ML-DSA-'+level, 'mldsa'+level)
       for i, level in enumerate(('44','65','87'))],
 ]
-for family in ('SHA2', 'SHAKE'):
-    for variant in ('128s','128f','192s','192f','256s','256f'):
-        PROFILES.append(SignatureProfile(len(PROFILES), f'SLH-DSA-{family}-{variant}',
+# Keep existing IDs/codepoints for the retained profiles; removed IDs stay unused.
+for family_index, family in enumerate(('SHA2', 'SHAKE')):
+    for variant_index, variant in enumerate(('128s', '192s', '256s')):
+        identity = 6 + family_index * 6 + variant_index * 2
+        PROFILES.append(SignatureProfile(identity, f'SLH-DSA-{family}-{variant}',
                        f'SLH-DSA-{family}-{variant}', f'slhdsa{family.lower()}{variant}'))
+
+CAMPAIGN_PROFILES = tuple(PROFILES)
 
 
 def profile(value):

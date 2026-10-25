@@ -26,6 +26,8 @@ typedef int HAL_StatusTypeDef;
 typedef int MtcNetworkGroup;
 #define MTC_NETWORK_P256 1
 #define MTC_NETWORK_HYBRID 2
+#define MTC_NETWORK_X25519_HYBRID 3
+volatile uint32_t tls_hybrid_use_x25519;
 typedef void (*LabRuntimeFinish)(uint8_t,uint8_t,uint8_t,uint8_t,int32_t);
 typedef struct {uint8_t frame_out[520];uint32_t rx_fault,overflow_count,stale_frames;} UartTlsIo;
 static struct {uint32_t CYCCNT,CTRL;} dwt={0,1};
@@ -51,7 +53,7 @@ uint32_t HAL_GetTick(void){return tick;}
 #define __NOP() ((void)(++tick))
 int wolfSSL_Init(void){++crypto_init_calls;return 1;}
 int wolfSSL_Cleanup(void){++crypto_cleanup_calls;return 1;}
-int lab_signature_profile_supported(unsigned p){return p<18u;}
+int lab_signature_profile_supported(unsigned p){return p<=6u || p==8u || p==10u || p==12u || p==14u || p==16u;}
 void mtc_codec_set_extended_profile(unsigned enabled){extended_profile=enabled;}
 HAL_StatusTypeDef HAL_RNG_GenerateRandomNumber(RNG_HandleTypeDef *h,uint32_t *out)
 {(void)h;*out=++rng;return HAL_OK;}
@@ -78,9 +80,9 @@ void lab_trace_mark(uint8_t event){lab_runtime_handshake_event(event);}
 int uart_tls_frame_send(UartTlsIo*,uint8_t,const uint8_t*,uint16_t);
 int uart_tls_frame_receive(UartTlsIo*,uint32_t,uint8_t*,uint16_t*);
 int test_tls_verification_run(UART_HandleTypeDef*);
-int tls_hybrid_run(UART_HandleTypeDef *u){(void)u;assert(0);return -1;}
-int mtc_network_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;(void)g;assert(0);return -1;}
-int mtc_network_landmark_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;(void)g;assert(0);return -1;}
+int tls_hybrid_run(UART_HandleTypeDef *u){(void)u;assert(tls_hybrid_use_x25519);tls_hybrid_done=tls_hybrid_passed=1;return 0;}
+int mtc_network_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;assert(g==MTC_NETWORK_X25519_HYBRID);mtc_net_group_profile=g;mtc_net_done=mtc_net_passed=mtc_net_cleanup_ok=1;return 0;}
+int mtc_network_landmark_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;assert(g==MTC_NETWORK_X25519_HYBRID);mtc_net_group_profile=g;mtc_net_done=mtc_net_passed=mtc_net_cleanup_ok=1;return 0;}
 
 #include LAB_RUNTIME_SOURCE
 
@@ -113,7 +115,7 @@ int uart_tls_frame_send(UartTlsIo *io,uint8_t kind,const uint8_t *p,uint16_t n)
     } else if(kind==CAM_REJECT){
         assert(!marker_high);++rejections;
         if(p[8]==2) {
-            if(campaign_number==3)active_request[27]=17;
+            if(campaign_number==3)active_request[27]=16;
             else put16(active_request+18,1);
             queue(CAM_START,active_request,active_length);
         }
@@ -135,7 +137,7 @@ int uart_tls_frame_receive(UartTlsIo *io,uint32_t wait,uint8_t *kind,uint16_t *n
 int test_tls_verification_run(UART_HandleTypeDef *uart)
 {
     (void)uart;++attempts;
-    assert(lab_runtime_signature==(campaign_number==3?17u:0u));
+    assert(lab_runtime_signature==(campaign_number==3?16u:0u));
     assert(lab_runtime_signature_selected==(campaign_number==1 || campaign_number==3));
     assert(extended_profile==(campaign_number==3));
     tls_verify_executed_case=tls_verify_case;tls_verify_done=1;tls_verify_cleanup_error=0;
@@ -164,5 +166,10 @@ int main(void)
     assert(crypto_init_calls==1 && crypto_cleanup_calls==0);
     assert(attempts==5 && results==5 && dones==4 && rejections>=4);
     assert(marker_rises==3 && warmup_rises==0);
+    /* New routes dispatch to their own group, including correct UART verdicts. */
+    for (unsigned choice=11; choice<=13; ++choice) {
+        lab_runtime_choice=choice;
+        assert(run_selected(&uart,report)==0);
+    }
     return 0;
 }

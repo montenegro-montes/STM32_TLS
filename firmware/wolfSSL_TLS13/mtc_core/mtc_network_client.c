@@ -146,6 +146,12 @@ static int network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config,
 #else
         result=MTC_NETWORK_ERR_DISABLED; goto finish;
 #endif
+    } else if (config->group==MTC_NETWORK_X25519_HYBRID) {
+#if defined(HAVE_CURVE25519) && defined(WOLFSSL_HAVE_MLKEM) && defined(WOLFSSL_PQC_HYBRIDS) && !defined(WOLFSSL_NO_ML_KEM_768)
+        group=WOLFSSL_X25519MLKEM768;
+#else
+        result=MTC_NETWORK_ERR_DISABLED; goto finish;
+#endif
     } else { result=MTC_NETWORK_ERR_ARGUMENT; goto finish; }
     mtc_net_requested_group=(uint32_t)group;
     mtc_net_group_profile=(uint32_t)config->group;

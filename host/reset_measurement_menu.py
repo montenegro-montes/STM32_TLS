@@ -32,7 +32,7 @@ from stlink_ports import (macos_stlink_ports, identify_ports, v3pwr_candidates,
                           board_uart_candidates, discover_power_roles)
 from prepare_run import atomic_text
 from pcap_layout import campaign_attempt_id, campaign_label, campaign_name
-from signature_profiles import PROFILES, profile as signature_profile
+from signature_profiles import PROFILES, CAMPAIGN_PROFILES, profile as signature_profile
 from signature_fixtures import selected_fixture
 from signature_setup import (restore_bundle, prepare_credentials, build_instructions,
                              require_firmware_material, local_credentials, install_public_header)
@@ -47,6 +47,9 @@ MEASUREMENT_OPTIONS = (
     ('MTC standalone / SecP256r1MLKEM768', 8),
     ('MTC landmark / P-256', 9),
     ('MTC landmark / SecP256r1MLKEM768', 10),
+    ('Classical X.509 / X25519MLKEM768', 11),
+    ('MTC standalone / X25519MLKEM768', 12),
+    ('MTC landmark / X25519MLKEM768', 13),
 )
 
 
@@ -382,8 +385,8 @@ def main():
     parser.add_argument('--handshake-timeout', type=float, default=30,
                         help='target total attempt and between-attempt GO timeout, seconds (1..300)')
     parser.add_argument('--campaign-id', help='16 hexadecimal characters; otherwise generate a fresh ID')
-    parser.add_argument('--scenario-choice', type=int, choices=range(1,11),
-                        help='run one campaign using existing firmware scenario ID 1..10, then exit')
+    parser.add_argument('--scenario-choice', type=int, choices=range(1,14),
+                        help='run one campaign using existing firmware scenario ID 1..13, then exit')
     parser.add_argument('--no-marker', action='store_true', help='campaigns: leave PF13 low')
     parser.add_argument('--baud', type=int, default=115200)
     parser.add_argument('--board-wait', type=float, default=60)
@@ -411,7 +414,7 @@ def main():
     parser.add_argument('--manual-reset', dest='auto_reset', action='store_false', default=True,
                         help='disable automatic V3PWR target power cycle before each TLS attempt')
     parser.add_argument('--verbose', action='store_true')
-    parser.add_argument('--signature',choices=[p.name for p in PROFILES],default=PROFILES[0].name)
+    parser.add_argument('--signature',choices=[p.name for p in CAMPAIGN_PROFILES],default=PROFILES[0].name)
     parser.add_argument('--signature-fixtures',type=Path,
                         help='isolated bundle; otherwise reuse the last prepared bundle')
     parser.add_argument('--mt-source',type=Path,help='MT encoder sources mounted read-only in Docker; detected automatically')
@@ -564,9 +567,9 @@ def main():
                         print('  Exiting without changing VOUT.')
                 return 0
             if selected=='a' and not args.legacy_reset:
-                for p in PROFILES:print(f'  {p.id+1:2}. {p.name}')
+                for number,p in enumerate(CAMPAIGN_PROFILES,1):print(f'  {number:2}. {p.name}')
                 value=ask('  Signature number [Enter = back]: ')
-                if value.isdigit() and 1<=int(value)<=len(PROFILES):args.signature=PROFILES[int(value)-1].name
+                if value.isdigit() and 1<=int(value)<=len(CAMPAIGN_PROFILES):args.signature=CAMPAIGN_PROFILES[int(value)-1].name
                 continue
             if selected=='g' and not args.legacy_reset:
                 print('   1. All signatures including P-256 (recommended: provision once)')

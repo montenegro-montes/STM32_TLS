@@ -23,7 +23,7 @@ from mtc_key_lookup import checked_public_key, find_matching_source_key
 from docker_preflight import require_local_image
 
 ROOT=Path(__file__).resolve().parents[1]
-GROUPS={'P-256':'MTC_NETWORK_P256', 'SecP256r1MLKEM768':'MTC_NETWORK_HYBRID'}
+GROUPS={'P-256':'MTC_NETWORK_P256', 'SecP256r1MLKEM768':'MTC_NETWORK_HYBRID', 'X25519MLKEM768':'MTC_NETWORK_X25519_HYBRID'}
 
 
 def network_scenario(profile, group):

@@ -43,12 +43,12 @@ class SignatureOpenSSLTests(unittest.TestCase):
         self.assertEqual(installed_candidates('/chosen/openssl'),['/chosen/openssl'])
 
     def test_provider_key_aliases_are_used_without_changing_requested_profiles(self):
-        selected=[profile(1),profile(3),profile(6),profile(17)]
-        aliases=key_algorithm_aliases('Provided: { EC } { mldsa44 } { slhdsasha2128s } { slhdsashake256f }',selected)
+        selected=[profile(1),profile(3),profile(6),profile(16)]
+        aliases=key_algorithm_aliases('Provided: { EC } { mldsa44 } { slhdsasha2128s } { slhdsashake256s }',selected)
         self.assertEqual(aliases['P-384/SHA-384'],'EC')
         self.assertEqual(aliases['ML-DSA-44'],'mldsa44')
         self.assertEqual(aliases['SLH-DSA-SHA2-128s'],'slhdsasha2128s')
-        self.assertEqual(aliases['SLH-DSA-SHAKE-256f'],'slhdsashake256f')
+        self.assertEqual(aliases['SLH-DSA-SHAKE-256s'],'slhdsashake256s')
 
     def test_native_name_is_preserved_when_advertised(self):
         self.assertEqual(key_algorithm_aliases('{ ML-DSA-44, mldsa44 }',[profile(3)]),

@@ -12,7 +12,7 @@ SUMMARY = struct.Struct('!8sBHHHHHHi')
 
 
 def request(ready_id, campaign_id, choice, warmups, handshakes, timeout_ms, marker, signature=None):
-    if (type(choice) is not int or choice not in range(1, 11) or
+    if (type(choice) is not int or choice not in range(1, 14) or
             type(warmups) is not int or not 0 <= warmups <= 32 or
             type(handshakes) is not int or handshakes < 1 or warmups + handshakes > 128 or
             type(timeout_ms) is not int or not 1000 <= timeout_ms <= 300000 or type(marker) is not bool):
@@ -23,7 +23,7 @@ def request(ready_id, campaign_id, choice, warmups, handshakes, timeout_ms, mark
     nonce, identity = bytes.fromhex(ready_id), bytes.fromhex(campaign_id)
     if len(nonce) != 8 or len(identity) != 8:
         raise ValueError('READY and campaign IDs must have exactly 16 hexadecimal characters')
-    if signature is not None and (type(signature) is not int or not 0 <= signature < 18):
+    if signature is not None and (type(signature) is not int or signature not in (0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16)):
         raise ValueError('Invalid signature profile')
     if signature is not None:
         return REQUEST_V2.pack(nonce, 2, identity, choice, warmups, handshakes, timeout_ms, marker, signature)
@@ -38,7 +38,7 @@ def parse_result(payload):
     if len(payload) != ROW.size:
         raise ValueError('Invalid campaign result length')
     cid, index, phase, choice, passed, connected, result, error, ms, cycles, hz, flags = ROW.unpack(payload)
-    if phase not in (0, 1) or passed not in (0, 1) or connected not in (0, 1) or choice not in range(1, 11) or flags & ~7:
+    if phase not in (0, 1) or passed not in (0, 1) or connected not in (0, 1) or choice not in range(1, 14) or flags & ~7:
         raise ValueError('Invalid campaign result fields')
     if bool(passed) != (result == 0) or (connected and flags & 3 != 3):
         raise ValueError('Inconsistent campaign verdict or handshake timing')

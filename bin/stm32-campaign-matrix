@@ -1,0 +1,42 @@
+#!/bin/bash
+# Run every signature across the nine positive campaign configurations.
+set -euo pipefail
+project_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+dry_run=false
+if [[ "${1:-}" == "--dry-run" ]]; then
+    dry_run=true
+    shift
+fi
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+    echo "Usage: $0 [--dry-run] [stm32-measure options]"
+    echo "Runs 12 signatures x 9 valid scenarios; stops at the first failure."
+    echo "Requires an all-signature credential bundle and matching flashed firmware."
+    echo "--dry-run prints commands without running campaigns."
+    exit 0
+fi
+for argument in "$@"; do
+    case "$argument" in
+        --signature|--signature=*|--scenario-choice|--scenario-choice=*|--campaign-id|--campaign-id=*|--legacy-reset|--prepare-signatures|--prepare-signatures=*|--calibrate-sync|--check-x509-depths)
+            echo "Matrix controls signature/scenario/unique IDs; incompatible option: $argument" >&2
+            exit 2
+            ;;
+    esac
+done
+# Load the authoritative profile list before any campaign starts.
+signatures=$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$project_root/host" python3 -c \
+    'from signature_profiles import CAMPAIGN_PROFILES; print("\n".join(p.name for p in CAMPAIGN_PROFILES))')
+scenarios=(1 6 7 8 9 10 11 12 13)
+number=0
+while IFS= read -r signature; do
+    for scenario in "${scenarios[@]}"; do
+        number=$((number + 1))
+        echo "=== Campaign $number/108: $signature; runtime scenario $scenario ==="
+        command=("$project_root/bin/stm32-measure" --signature "$signature" --scenario-choice "$scenario" "$@")
+        if "$dry_run"; then
+            printf '%q ' "${command[@]}"
+            printf '\n'
+        else
+            "${command[@]}"
+        fi
+    done
+done <<< "$signatures"

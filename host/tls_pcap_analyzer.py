@@ -23,7 +23,7 @@ FIELDS = ('frame.number', 'frame.time_epoch', 'frame.len', 'ip.len',
           'tls.handshake.certificate', 'tls.handshake.sig_hash_alg',
           'tls.alert_message.desc', 'data.data')
 CASES = {'valid': 0, 'wrong-ca': 1, 'wrong-name': 2, 'expired': 3, 'future': 4}
-GROUPS = {'P-256': 23, 'SecP256r1MLKEM768': 4587}
+GROUPS = {'P-256': 23, 'SecP256r1MLKEM768': 4587, 'X25519MLKEM768': 4588}
 HANDSHAKE_NAMES = {'1': 'ClientHello', '2': 'ServerHello', '8': 'EncryptedExtensions',
                    '11': 'Certificate', '15': 'CertificateVerify', '20': 'Finished'}
 
@@ -472,7 +472,7 @@ def analyze_rows(rows, randoms, case, group, scenario, manifest, record):
         expected_mode = (2 if group == 'P-256' else 3) if case == 'x509' else (9 if case == 'mtc-standalone' else 13)
         check('Matching STM32 UART verdict', bool(verdict and verdict.get('passed') is True and
               verdict.get('result') == 0 and verdict.get('mode') == expected_mode and
-              verdict.get('group') == (1 if group == 'P-256' else 2) and
+              verdict.get('group') == {'P-256': 1, 'SecP256r1MLKEM768': 2, 'X25519MLKEM768': 3}[group] and
               verdict.get('scenario') == (CASES[scenario] if case == 'x509' and group == 'P-256' else 255)),
               'mode/group/scenario/result/passed: ' +
               (str(tuple(verdict.get(k) for k in ('mode', 'group', 'scenario', 'result', 'passed'))) if verdict else 'missing'))

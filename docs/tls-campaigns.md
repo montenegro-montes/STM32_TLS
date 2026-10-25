@@ -314,3 +314,19 @@ with mocked HAL/TLS (invalid/busy START, marker-low warmups, consecutive campaig
 one global wolfSSL init, GO timeout and recovery). These are not real TLS on a
 board or power validation. The ARM build compiles/links the complete Release
 firmware using the pinned wolfSSL and existing CubeIDE flags; it does not flash.
+
+
+### X25519 + ML-KEM-768 campaigns
+
+The measurement menu appends options 7, 8 and 9 for X.509, MTC standalone
+and MTC landmark with `X25519MLKEM768` (TLS group 4588). Existing menu
+options retain their numbers. Their runtime choices are 11, 12 and 13.
+The firmware advertises support through READY capability `0x8000`; older
+firmware is rejected before selecting these routes. UART group profile 3
+identifies X25519MLKEM768; profiles 1 and 2 retain their previous meaning.
+
+Rebuild/flash mode-14 firmware after regenerating the IDE build files so the
+new `curve25519.c` and `fe_operations.c` sources are compiled. Rebuild the
+Docker image and restart the menu. No credential regeneration is needed
+solely for this key-exchange change. Offline checks do not establish a board
+handshake, timing or energy result for this group.

@@ -46,6 +46,9 @@ SCENARIOS = [
     ('MTC standalone / hybrid', 'mtc-standalone', 'SecP256r1MLKEM768', 'valid', None, None),
     ('MTC landmark / P-256', 'mtc-landmark', 'P-256', 'valid', None, None),
     ('MTC landmark / hybrid', 'mtc-landmark', 'SecP256r1MLKEM768', 'valid', None, None),
+    ('Classical X.509 / X25519MLKEM768', 'x509', 'X25519MLKEM768', 'valid', None, None),
+    ('MTC standalone / X25519MLKEM768', 'mtc-standalone', 'X25519MLKEM768', 'valid', None, None),
+    ('MTC landmark / X25519MLKEM768', 'mtc-landmark', 'X25519MLKEM768', 'valid', None, None),
 ]
 
 
@@ -406,9 +409,9 @@ def associate_client_report(record, scenario):
         return
     expected_mode = {'x509': 2, 'mtc-standalone': 9,
                      'mtc-landmark': 13}.get(scenario[1])
-    if scenario[1] == 'x509' and scenario[2] == 'SecP256r1MLKEM768':
+    if scenario[1] == 'x509' and scenario[2] in ('SecP256r1MLKEM768', 'X25519MLKEM768'):
         expected_mode = 3
-    expected_group = 2 if scenario[2] == 'SecP256r1MLKEM768' else 1
+    expected_group = {'P-256': 1, 'SecP256r1MLKEM768': 2, 'X25519MLKEM768': 3}[scenario[2]]
     expected_case = scenario[5] if scenario[5] is not None else 255
     report = reports[0]
     mismatches = [f'{field}: expected {expected}, got {report.get(field)}'
@@ -629,7 +632,7 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                           if campaign_mode else
                           '  Meter acquisition has not started. Ctrl+C stops this attempt and preserves its logs.')
                 if nonce and not selection_sent:
-                    if not state.get('runtime_capabilities', 0) & (1 << (runtime_choice - 1)):
+                    if not state.get('runtime_capabilities', 0) & (0x8000 if runtime_choice >= 11 else (1 << (runtime_choice - 1))):
                         raise ValueError('Selected TLS option is unavailable in the flashed runtime firmware')
                     campaign = getattr(args, 'campaign', None)
                     if campaign is not None:
@@ -1086,7 +1089,8 @@ def mtc_network_instructions(profile='standalone', group='P-256'):
     else:
         print('  First validate the offline mode 8 adapter.')
     function = 'mtc_network_landmark_fixture_run' if landmark else 'mtc_network_fixture_run'
-    required = 'MTC_NETWORK_P256' if group == 'P-256' else 'MTC_NETWORK_HYBRID'
+    required = {'P-256': 'MTC_NETWORK_P256', 'SecP256r1MLKEM768': 'MTC_NETWORK_HYBRID',
+                'X25519MLKEM768': 'MTC_NETWORK_X25519_HYBRID'}[group]
     print('  Selected group: ' + group)
     print('  Required call: ' + function + '(&hlpuart1, ' + required + ');')
     print('  The host uses live UTC and requires the matching local server key.')

@@ -21,7 +21,7 @@ from application_payload import APPLICATION_BYTES, RESPONSE
 
 OPENSSL = Path('/opt/mtc/openssl.sh')
 X509_SERVER = Path('/opt/stm32-lab/host/tls_verification_server.py')
-GROUPS = ('P-256', 'SecP256r1MLKEM768')
+GROUPS = ('P-256', 'SecP256r1MLKEM768', 'X25519MLKEM768')
 SCENARIOS = ('valid', 'wrong-ca', 'wrong-name', 'expired', 'future')
 
 

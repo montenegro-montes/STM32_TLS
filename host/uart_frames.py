@@ -34,7 +34,7 @@ def parse_report(payload):
     count = payload[24]
     if count > 40 or len(payload) != 44 + 9 * count or payload[19] & ~3:
         raise ValueError('Invalid client report length or flags')
-    if payload[29] not in (0, 1, 2):
+    if payload[29] not in (0, 1, 2, 3):
         raise ValueError('Invalid client group')
     if payload[19] & 1 and not int.from_bytes(payload[25:29], 'big'):
         raise ValueError('Cycle counter has no reported core clock')

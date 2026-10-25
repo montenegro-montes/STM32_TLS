@@ -36,10 +36,10 @@ class SignatureCampaignTests(unittest.TestCase):
 
     def test_all_profiles_and_versioned_request(self):
         self.assertEqual(credential_ids('32473.203')['mtc-landmark'],'32473.203.1.1.1')
-        self.assertEqual(len(PROFILES),18)
-        self.assertEqual(len({p.sigalg for p in PROFILES}),18)
-        self.assertEqual(len({p.tls_codepoint for p in PROFILES}),18)
-        self.assertEqual(sum(p.name.startswith('SLH-DSA-') for p in PROFILES),12)
+        self.assertEqual(len(PROFILES),12)
+        self.assertEqual(len({p.sigalg for p in PROFILES}),12)
+        self.assertEqual(len({p.tls_codepoint for p in PROFILES}),12)
+        self.assertEqual(sum(p.name.startswith('SLH-DSA-') for p in PROFILES),6)
         args=('00'*8,'11'*8,1,0,2,300000,True)
         baseline=cp.request(*args)
         self.assertEqual(len(baseline),27)
@@ -50,7 +50,7 @@ class SignatureCampaignTests(unittest.TestCase):
             self.assertEqual(len(wire),28)
             self.assertEqual(wire[8],2)
             self.assertEqual(wire[-1],item.id)
-        for invalid in (-1,18,True,'3'):
+        for invalid in (-1,7,9,11,13,15,17,18,True,'3'):
             with self.assertRaises(ValueError):cp.request(*args,signature=invalid)
 
     def test_analysis_requires_saved_manifest_and_file_pins(self):

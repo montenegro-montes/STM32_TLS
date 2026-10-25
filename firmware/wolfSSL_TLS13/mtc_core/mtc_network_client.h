@@ -4,7 +4,7 @@
 #include "mtc_tls.h"
 #include "mtc_landmark.h"
 
-typedef enum { MTC_NETWORK_P256 = 1, MTC_NETWORK_HYBRID = 2 } MtcNetworkGroup;
+typedef enum { MTC_NETWORK_P256 = 1, MTC_NETWORK_HYBRID = 2, MTC_NETWORK_X25519_HYBRID = 3 } MtcNetworkGroup;
 typedef struct {
     MtcSlice representation_root, ca_certificate, authority_config;
     const MtcTrustPins *pins;
