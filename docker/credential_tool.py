@@ -20,7 +20,9 @@ def main():
     parser.add_argument('--key', type=Path)
     parser.add_argument('--expected-sha256')
     args = parser.parse_args()
-    profiles = PROFILES if args.signature=='all' else [profile(args.signature)]
+    profiles = (PROFILES if args.signature=='all' else
+                [p for p in PROFILES if p.name.startswith('ML-DSA-')]
+                if args.signature=='ml-dsa' else [profile(args.signature)])
     executable = select_openssl(OPENSSL, profiles, fixed_toolchain=True)
     version = subprocess.run([executable,'version'],capture_output=True,text=True,check=True,timeout=15)
     source = Path('/opt/openssl/SOURCE_COMMIT')

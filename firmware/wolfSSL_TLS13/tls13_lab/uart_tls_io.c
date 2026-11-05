@@ -11,6 +11,14 @@ static UartTlsIo* volatile active_io;
 #if (UART_TLS_RX_CAPACITY & (UART_TLS_RX_CAPACITY - 1u)) != 0
 #error "UART_TLS_RX_CAPACITY must be a power of two"
 #endif
+/* First failure is retained until the post-attempt report; no ISR output. */
+static void uart_fault(UartTlsIo* io, uint32_t reason)
+{
+    if (!io->first_fault_reason) {
+        io->first_fault_reason=reason; io->first_fault_tick=HAL_GetTick();
+    }
+    io->rx_fault=1;
+}
 static uint16_t crc_byte(uint16_t crc, uint8_t byte)
 {
     crc ^= (uint16_t)((uint16_t)byte << 8);
@@ -25,7 +33,7 @@ HAL_StatusTypeDef uart_tls_io_start(UartTlsIo* io, UART_HandleTypeDef* uart)
     memset(io, 0, sizeof(*io));
     io->uart = uart; io->rx_wait_ms = 100; active_io = io;
     status = HAL_UART_Receive_IT(uart, &io->irq_byte, 1);
-    if (status != HAL_OK) { io->rx_fault = 1; active_io = NULL; }
+    if (status != HAL_OK) { uart_fault(io,1u); active_io = NULL; }
     return status;
 }
 HAL_StatusTypeDef uart_tls_io_stop(UartTlsIo* io)
@@ -34,7 +42,7 @@ HAL_StatusTypeDef uart_tls_io_stop(UartTlsIo* io)
     if (!io || active_io != io) return HAL_ERROR;
     status = HAL_UART_AbortReceive(io->uart);
     if (status == HAL_OK) active_io = NULL;
-    else io->rx_fault = 1;
+    else uart_fault(io,2u);
     return status;
 }
 void uart_tls_io_rx_complete(UART_HandleTypeDef* uart)
@@ -43,10 +51,12 @@ void uart_tls_io_rx_complete(UART_HandleTypeDef* uart)
     uint32_t head, next;
     if (!io || uart != io->uart || io->rx_fault) return;
     head = io->head; next = (head + 1u) & RX_MASK;
-    if (next == io->tail) { ++io->overflow_count; io->rx_fault = 1; return; }
+    if (next == io->tail) { ++io->overflow_count; uart_fault(io,3u); return; }
     io->rx[head] = io->irq_byte;
     __DMB(); io->head = next; ++io->rx_bytes;
-    if (HAL_UART_Receive_IT(uart, &io->irq_byte, 1) != HAL_OK) io->rx_fault = 1;
+    uint32_t occupied=(next-io->tail)&RX_MASK;
+    if(occupied>io->rx_high_water)io->rx_high_water=occupied;
+    if (HAL_UART_Receive_IT(uart, &io->irq_byte, 1) != HAL_OK) uart_fault(io,4u);
 }
 HAL_StatusTypeDef uart_tls_io_recover(UartTlsIo* io)
 {
@@ -60,7 +70,7 @@ void uart_tls_io_error(UART_HandleTypeDef* uart)
 {
     UartTlsIo* io = active_io;
     if (io && uart == io->uart) {
-        io->hal_error = HAL_UART_GetError(uart); io->rx_fault = 1;
+        io->hal_error |= HAL_UART_GetError(uart); uart_fault(io,5u);
     }
 }
 static void stuff(UartTlsIo* io, uint32_t* offset, uint8_t byte)
@@ -91,8 +101,15 @@ int uart_tls_frame_send(UartTlsIo* io, uint8_t type,
     stuff(io, &offset, (uint8_t)(crc >> 8));
     stuff(io, &offset, (uint8_t)crc);
     io->tx_frame[offset++] = 0x7e;
-    if (HAL_UART_Transmit(io->uart, io->tx_frame, (uint16_t)offset, 1000) != HAL_OK) {
-        io->hal_error = HAL_UART_GetError(io->uart); io->rx_fault = 1; return LAB_RETURN(lab_scope, (-1));
+    HAL_StatusTypeDef tx_status;
+    {
+        LAB_SCOPE(tx_scope, LAB_M_UART_TX_BLOCKING, type, 65535u);
+        tx_status = HAL_UART_Transmit(io->uart, io->tx_frame,
+                                      (uint16_t)offset, 1000);
+        (void)LAB_RETURN(tx_scope, tx_status);
+    }
+    if (tx_status != HAL_OK) {
+        io->hal_error |= HAL_UART_GetError(io->uart); uart_fault(io,6u); return LAB_RETURN(lab_scope, (-1));
     }
     LAB_BYTES(lab_scope, offset);
     io->tx_bytes += offset;
@@ -177,14 +194,25 @@ int uart_tls_io_recv(WOLFSSL* ssl, char* buf, int size, void* context)
         if (io->pending_offset < io->pending_len) {
             uint32_t count = io->pending_len - io->pending_offset;
             if (count > (uint32_t)size) count = (uint32_t)size;
-            memcpy(buf, io->pending + io->pending_offset, count);
+            {
+                LAB_SCOPE(copy_scope, LAB_M_UART_RX_COPY, 0, 65535u);
+                memcpy(buf, io->pending + io->pending_offset, count);
+                LAB_BYTES(copy_scope, count);
+                (void)LAB_RETURN(copy_scope, (int)count);
+            }
             io->pending_offset += count; return LAB_RETURN(lab_scope, ((int)count));
         }
         uint32_t elapsed = (uint32_t)(HAL_GetTick() - start);
         if (elapsed >= io->rx_wait_ms) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_WANT_READ));
         uint8_t type;
         uint16_t length;
-        int status = uart_tls_frame_receive(io, io->rx_wait_ms - elapsed, &type, &length);
+        int status;
+        {
+            LAB_SCOPE(frame_scope, LAB_M_UART_RX_FRAME, 0, 65535u);
+            status = uart_tls_frame_receive(io, io->rx_wait_ms - elapsed,
+                                            &type, &length);
+            (void)LAB_RETURN(frame_scope, status);
+        }
         if (status < 0) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_GENERAL));
         if (!status) return LAB_RETURN(lab_scope, (WOLFSSL_CBIO_ERR_WANT_READ));
         if (type != UART_TLS_F_DATA || length <= 8u ||

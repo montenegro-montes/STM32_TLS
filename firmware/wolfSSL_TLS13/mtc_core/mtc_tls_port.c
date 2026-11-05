@@ -4,6 +4,7 @@
 #include <wolfssl/internal.h>
 #include <wolfssl/error-ssl.h>
 #include <wolfssl/wolfcrypt/asn_public.h>
+#include <wolfssl/wolfcrypt/sha256.h>
 #include "mtc_tls.h"
 #include "mtc_tls_landmark.h"
 #include "mtc_landmark_credential.h"
@@ -21,6 +22,16 @@ static MtcCredentialWorkspace workspace;
 static word16 read16(const byte *p){return (word16)(((word16)p[0]<<8)|p[1]);}
 static word32 read24(const byte *p){return ((word32)p[0]<<16)|((word32)p[1]<<8)|p[2];}
 static void write16(byte *p,word32 n){p[0]=(byte)(n>>8);p[1]=(byte)n;}
+static int wire_id_valid(const byte *id,word32 length)
+{
+    word32 i;int first=1;
+    if(!id||length<1u||length>32u)return 0;
+    for(i=0;i<length;++i){
+        if(first&&id[i]==0x80u)return 0;
+        first=(id[i]&0x80u)==0u;
+    }
+    return first;
+}
 static int active(WOLFSSL *ssl){return ssl!=NULL&&ssl==bound_ssl;}
 static int compatible(WOLFSSL *ssl)
 {
@@ -112,6 +123,7 @@ int mtc_tls_extensions_parse(WOLFSSL *ssl,const byte *input,word16 length,
                             byte msg,Suites *suites,MtcNativeParse native)
 {
     word32 offset=0,found_at=0,found_len=0,found=0;byte *filtered;int ret;
+    int selected_found=0, standalone_found=0;
     if(!active(ssl))return native(ssl,input,length,msg,suites);
     if(state.last_result)return state.last_result;
     if(!compatible(ssl)||!input)return failed(MTC_TLS_ERR_STATE);
@@ -121,17 +133,33 @@ int mtc_tls_extensions_parse(WOLFSSL *ssl,const byte *input,word16 length,
         type=read16(input+offset);n=read16(input+offset+2u);
         if(n>(word32)length-offset-4u)return failed(MTC_TLS_ERR_WIRE);
         if(type==MTC_TLS_EXTENSION){
-            size_t id_len=selected_id_len;
+            word32 at,end;
             if(++found!=1||msg!=encrypted_extensions||!state.offered||state.available||
-               n!=id_len+3u||read16(input+offset+4u)!=id_len+1u||
-               input[offset+6u]!=id_len||
-               memcmp(input+offset+7u,selected_id,id_len))
+               n<4u||read16(input+offset+4u)!=n-2u)
                 return failed(MTC_TLS_ERR_NEGOTIATION);
+            at=offset+6u;end=offset+4u+n;
+            while(at<end){
+                word32 id_len=input[at++];
+                if(id_len<1u||id_len>32u||id_len>end-at||
+                   !wire_id_valid(input+at,id_len))
+                    return failed(MTC_TLS_ERR_NEGOTIATION);
+                if(id_len==selected_id_len&&
+                   memcmp(input+at,selected_id,id_len)==0)
+                    selected_found=1;
+                if(id_len==bound_config->authority->ca_binary_len&&
+                   memcmp(input+at,bound_config->authority->ca_binary,id_len)==0)
+                    standalone_found=1;
+                at+=id_len;
+            }
             found_at=offset;found_len=n+4u;
         }
         offset+=n+4u;
     }
     if(msg==encrypted_extensions&&!found)return failed(MTC_TLS_ERR_NEGOTIATION);
+    if(found&&!selected_found){
+        state.standalone_available=(unsigned)standalone_found;
+        return failed(MTC_TLS_ERR_NEGOTIATION);
+    }
     if(!found){ret=native(ssl,input,length,msg,suites);return ret?failed(ret):0;}
     filtered=(byte*)XMALLOC(length,ssl->heap,DYNAMIC_TYPE_TMP_BUFFER);
     if(!filtered)return failed(MEMORY_E);
@@ -140,7 +168,7 @@ int mtc_tls_extensions_parse(WOLFSSL *ssl,const byte *input,word16 length,
     /* Only a parsing view is filtered. Input and transcript bytes are unchanged. */
     ret=native(ssl,filtered,(word16)(length-found_len),msg,suites);
     XFREE(filtered,ssl->heap,DYNAMIC_TYPE_TMP_BUFFER);
-    if(!ret)state.available=1;
+    if(!ret){state.available=1;state.standalone_available=(unsigned)standalone_found;}
     return ret?failed(ret):0;
 }
 int mtc_tls_process_peer_certs(WOLFSSL *ssl,byte *input,word32 *index,word32 size)
@@ -181,7 +209,20 @@ int mtc_tls_process_peer_certs(WOLFSSL *ssl,byte *input,word32 *index,word32 siz
         ret=mtc_standalone_verify_credential(bound_config->authority,input+pos,cert_len,
             bound_config->expected_dns,bound_config->expected_dns_len,
             bound_config->clock(bound_config->clock_argument),bound_config->policy,&workspace,&credential);
-    if(ret)return failed(ret);
+    if(ret){
+        /* A2 is an opt-in, exact-certificate lab fixture. The ordinary
+         * verifier still rejects the first connection. A generic scope or
+         * malformed-proof error never grants a retry. */
+        if(ret==MTC_LANDMARK_ERR_SCOPE && bound_landmark &&
+           bound_config->a2_expected_certificate_sha256){
+            byte digest[WC_SHA256_DIGEST_SIZE];
+            if(wc_Sha256Hash(input+pos,cert_len,digest)==0 &&
+               memcmp(digest,bound_config->a2_expected_certificate_sha256,
+                      sizeof(digest))==0)
+                return failed(MTC_TLS_ERR_A2_COVERAGE);
+        }
+        return failed(ret);
+    }
     lab_trace_mark(LAB_EV_PEER_KEY_BEGIN);
     {int profile=mtc_spki_profile(credential.peer_spki);
     if(profile>=3&&profile<=5){

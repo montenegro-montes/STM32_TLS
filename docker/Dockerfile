@@ -18,6 +18,11 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /opt/stm32-lab
 
+# The A1/reconnection/A2 server pair requires the current MT s_server patch.
+# Reject a stale MT base image before a board campaign can start.
+RUN /opt/mtc/openssl.sh s_server -help 2>&1 | grep -q -- '-mtc_standalone_trust' && \
+    /opt/mtc/openssl.sh s_server -help 2>&1 | grep -q -- '-mtc_landmark_cert'
+
 COPY host/tls_verification_server.py /opt/stm32-lab/host/tls_verification_server.py
 COPY host/application_payload.py /opt/stm32-lab/host/application_payload.py
 COPY host/application_payload.py /opt/stm32-lab/docker/application_payload.py

@@ -10,7 +10,7 @@ import tempfile
 from acquisition_analysis import analyze_acquisition
 from analysis_operations import read_details, operation_report, phase_reports, flatten_operations
 
-ATTEMPT = re.compile(r'^campaign-([0-9a-f]{16})(?:-(?:x509|mtcStandalone|mtcLandmark)-[A-Za-z0-9_-]+)?-(warmup|measured)-[0-9]{4}$')
+ATTEMPT = re.compile(r'^campaign-([0-9a-f]{16})(?:-(?:x509|mtcStandalone|mtcLandmark|mtcLandmarkUnavailable|mtcLandmarkExpired|mtcLandmarkCorrupted|mtcReconnect|mtcCoverageReconnect)-[A-Za-z0-9_-]+)?-(warmup|measured)-[0-9]{4}$')
 CAPTURE_BASE = ('campaign_id', 'attempt_id', 'phase', 'index', 'case', 'group',
                 'scenario', 'pcap', 'keylog', 'host_record', 'analysis_status', 'error',
                 'scenario_passed', 'handshake_success', 'statistic_eligible', 'signature_profile','x509_depth','x509_omit_intermediate',
@@ -35,11 +35,25 @@ def display_path(path, root):
 def metric_values(result, campaign_result):
     """Flatten only measurements with explicit units; missing remains empty."""
     values = {}
+    if result.get('local_landmark_result_code') is not None:
+        values['stm32_local_landmark_result_code'] = result['local_landmark_result_code']
     for direction, packet in result['packets'].items():
         for name, value in packet.items():
             values[f'pcap_{direction}_{name}'] = value
+    reconnect = result.get('reconnect')
+    timing_prefix = 'pcap_successful_attempt_' if reconnect else 'pcap_'
     for name, value in result['timing']['intervals_ns'].items():
-        values['pcap_' + name + '_ns'] = value
+        values[timing_prefix + name + '_ns'] = value
+    if reconnect:
+        values['pcap_reconnect_client_hello_to_finished_ns'] = reconnect[
+            'client_hello_to_successful_finished_ns']
+        for name, value in reconnect['first_timing']['intervals_ns'].items():
+            values['pcap_first_attempt_' + name + '_ns'] = value
+        for label, packets in (('first_attempt', reconnect['first_packets']),
+                               ('successful_attempt', reconnect['successful_packets'])):
+            for direction, packet in packets.items():
+                for name, value in packet.items():
+                    values['pcap_' + label + '_' + direction + '_' + name] = value
     for name, value in (result.get('target_timing') or {}).get('intervals', {}).items():
         values['stm32_' + name + '_tick_ms'] = value['target_tick_ms']
         values['stm32_' + name + '_cycle_ns'] = value['target_cycle_elapsed_ns']
@@ -48,12 +62,20 @@ def metric_values(result, campaign_result):
         values['certificate_' + name] = certificate[name]
     for message in result['handshake_messages']:
         label = re.sub(r'[^a-z0-9]+', '_', message['type'].lower()).strip('_')
-        prefix = f"tls_{message['direction']}_{label}"
+        prefix = f"tls_{'successful_attempt_' if reconnect else ''}{message['direction']}_{label}"
         for name in ('body_bytes', 'message_bytes'):
             value = message[name]
             if value is not None:
                 key = prefix + '_' + name
                 values[key] = values.get(key, 0) + value
+    if reconnect:
+        for message in reconnect['first_handshake_messages']:
+            label = re.sub(r'[^a-z0-9]+', '_', message['type'].lower()).strip('_')
+            prefix = f"tls_first_attempt_{message['direction']}_{label}"
+            for name in ('body_bytes', 'message_bytes'):
+                if message[name] is not None:
+                    key = prefix + '_' + name
+                    values[key] = values.get(key, 0) + message[name]
     if campaign_result:
         values['stm32_campaign_connect_duration_ms'] = campaign_result.get('duration_ms')
         values['stm32_campaign_connect_cycle_estimate_ms'] = campaign_result.get('duration_cycle_estimate_ms')
@@ -107,7 +129,12 @@ def descriptive_report_base(base, campaigns):
     """Label automatic reports without changing campaign association IDs."""
     labels = []
     modes = {'x509': 'x509', 'mtc-standalone': 'mtcStandalone',
-             'mtc-landmark': 'mtcLandmark'}
+             'mtc-landmark': 'mtcLandmark',
+             'mtc-landmark-unavailable': 'mtcLandmarkUnavailable',
+             'mtc-reconnect': 'mtcReconnect',
+             'mtc-coverage-reconnect': 'mtcCoverageReconnect',
+             'mtc-landmark-expired': 'mtcLandmarkExpired',
+             'mtc-landmark-corrupted': 'mtcLandmarkCorrupted'}
     for row in campaigns:
         parts = (modes.get(row.get('case'), 'unknownMode'),
                  row.get('group') or 'unknownKEM',
@@ -187,6 +214,11 @@ def analyze_campaign_folder(folder, output, analyze_one, fixtures=None, *, descr
             result = analyze_one(argv, return_result=True)
             row.update(case=result['case'], group=result['group'], scenario=result['scenario'],
                        analysis_status=result['status'], _metrics=metric_values(result, measured))
+            failed_checks = [check for check in result.get('checks', []) if check.get('status') == 'FAIL']
+            if failed_checks:
+                row['error'] = '; '.join(str(check.get('name', 'Unnamed check')) + ': ' +
+                                        str(check.get('detail', 'No detail available'))
+                                        for check in failed_checks)
             row['statistic_eligible'] = (phase == 'measured' and result['status'] == 'PASS' and
                                          measured.get('scenario_passed') is True and
                                          measured.get('handshake_success') is True and

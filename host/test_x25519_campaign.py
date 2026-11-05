@@ -11,8 +11,11 @@ from campaign_analysis import ATTEMPT
 class X25519CampaignTests(unittest.TestCase):
     def test_options_append_without_reordering_existing_choices(self):
         self.assertEqual([choice for _, choice in MEASUREMENT_OPTIONS[:6]], [1, 6, 7, 8, 9, 10])
-        self.assertEqual([choice for _, choice in MEASUREMENT_OPTIONS[6:]], [11, 12, 13])
-        for choice, case in ((11, 'x509'), (12, 'mtc-standalone'), (13, 'mtc-landmark')):
+        self.assertEqual([choice for _, choice in MEASUREMENT_OPTIONS[6:]], [11, 12, 13, 15, 17, 18, 16])
+        for choice, case in ((11, 'x509'), (12, 'mtc-standalone'),
+                             (13, 'mtc-landmark'), (14, 'mtc-landmark-unavailable'),
+                             (15, 'mtc-reconnect'), (16, 'mtc-coverage-reconnect'),
+                             (17, 'mtc-landmark-expired'), (18, 'mtc-landmark-corrupted')):
             self.assertEqual(SCENARIOS[choice-1][1:4], (case, 'X25519MLKEM768', 'valid'))
             wire = request('00'*8, '11'*8, choice, 5, 30, 30000, True)
             self.assertEqual(wire[17], choice)
@@ -24,4 +27,4 @@ class X25519CampaignTests(unittest.TestCase):
 
     def test_unknown_choice_still_rejected(self):
         with self.assertRaises(ValueError):
-            request('00'*8, '11'*8, 14, 5, 30, 30000, True)
+            request('00'*8, '11'*8, 19, 5, 30, 30000, True)

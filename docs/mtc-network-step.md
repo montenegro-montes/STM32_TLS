@@ -68,7 +68,7 @@ For instructions without opening the serial port:
 Alternatively, start the dedicated launcher directly:
 
 ```sh
-./bin/stm32-mtc --run --mode8-verified
+python3 host/mtc_network_run.py --run --mode8-verified
 ```
 
 If the matching snapshot key is absent, the interactive launcher asks for its

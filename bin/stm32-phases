@@ -1,5 +1,0 @@
-#!/bin/sh
-# Display validation instructions without serial, Docker or board operations.
-set -eu
-project_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
-exec python3 "$project_root/host/landmark_phase_help.py" "$@"

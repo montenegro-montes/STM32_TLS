@@ -1,0 +1,26 @@
+#!/bin/sh
+# Run isolated STM32 client-crypto captures or summarize saved batches.
+set -eu
+project_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+export PYTHONDONTWRITEBYTECODE=1
+
+if [ "${1-}" = sensitivity ]; then
+    shift
+    exec python3 "$project_root/host/crypto_alignment_sensitivity.py" "$@"
+fi
+
+if [ "${1-}" = summary ]; then
+    shift
+    exec python3 "$project_root/host/summarize_crypto_microbench.py" "$@"
+fi
+
+selection=0
+for argument do
+    case "$argument" in
+        --all|--shake-only|--operation-id|--operation-id=*|--probe-only|-h|--help) selection=1 ;;
+    esac
+done
+if [ "$selection" -eq 0 ]; then
+    set -- --all "$@"
+fi
+exec python3 "$project_root/host/run_crypto_microbench.py" "$@"

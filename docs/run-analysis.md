@@ -9,9 +9,23 @@ The existing commands now also read the detailed RAM-span extension:
 ./bin/stm32-analyze --campaign-dir artifacts/pcap/campaign-ID --csv artifacts/analysis/campaign-ID.csv
 ```
 
+For campaign analysis, `--csv` is optional:
+
+```sh
+./bin/stm32-analyze --campaign-dir artifacts/pcap/campaign-ID
+```
+
+Without it, both CSV reports are saved under `artifacts/analysis/`, with the
+input folder name, UTC timestamp and a unique suffix. Their paths are printed
+when analysis finishes. An explicit `--csv BASE` still selects the output names.
+
 Replace ID with the saved campaign identifier. This is offline analysis only;
-no firmware build/flash, Docker startup, UART access, credential generation or
-new acquisition is performed. Existing reports, captures and campaign files
+no firmware build/flash, UART access, credential generation or new acquisition
+is performed. Public certificate decoding and chain verification use short-lived,
+network-disabled Docker containers with the recorded campaign image. Docker
+Desktop and that local image are required; local OpenSSL is not used. Identical
+public inputs reuse cached results during one analysis invocation. No image is
+pulled automatically and no host directories or private keys are mounted. Existing reports, captures and campaign files
 are not overwritten; choose a new JSON/CSV destination for another report.
 
 For one attempt, the text shows phase energy and operation calls, elapsed ms,
@@ -81,8 +95,9 @@ python3 -m unittest test_analysis_operations test_campaign_analysis test_client_
 
 The command is `bin/stm32-analyze`. It preserves existing TLS validation checks
 and automatically includes available whole-acquisition power/energy estimates.
-Offline tests and saved-capture analysis have run; no live hardware, Docker or
-instrument acquisition was used for this validation. Updated GPIO-origin
+Offline tests and saved-capture analysis have run; no live hardware or
+instrument acquisition was used for that historical validation. The subsequent
+Docker certificate-verification change remains pending operator validation. Updated GPIO-origin
 campaigns can additionally provide [estimated phase energy](signature-campaigns.md).
 
 ## Manual commands

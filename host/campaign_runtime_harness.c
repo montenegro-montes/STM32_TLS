@@ -82,6 +82,11 @@ int uart_tls_frame_receive(UartTlsIo*,uint32_t,uint8_t*,uint16_t*);
 int test_tls_verification_run(UART_HandleTypeDef*);
 int tls_hybrid_run(UART_HandleTypeDef *u){(void)u;assert(tls_hybrid_use_x25519);tls_hybrid_done=tls_hybrid_passed=1;return 0;}
 int mtc_network_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;assert(g==MTC_NETWORK_X25519_HYBRID);mtc_net_group_profile=g;mtc_net_done=mtc_net_passed=mtc_net_cleanup_ok=1;return 0;}
+int mtc_network_landmark_unavailable_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;assert(g==MTC_NETWORK_X25519_HYBRID);mtc_net_group_profile=g;mtc_net_done=mtc_net_passed=mtc_net_cleanup_ok=1;return 0;}
+int mtc_network_local_landmark_expired_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;assert(g==MTC_NETWORK_X25519_HYBRID);mtc_net_group_profile=g;mtc_net_done=mtc_net_passed=mtc_net_cleanup_ok=1;return 0;}
+int mtc_network_local_landmark_corrupted_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;assert(g==MTC_NETWORK_X25519_HYBRID);mtc_net_group_profile=g;mtc_net_done=mtc_net_passed=mtc_net_cleanup_ok=1;return 0;}
+int mtc_network_reconnect_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;assert(g==MTC_NETWORK_X25519_HYBRID);mtc_net_group_profile=g;mtc_net_done=mtc_net_passed=mtc_net_cleanup_ok=1;return 0;}
+int mtc_network_coverage_reconnect_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;assert(g==MTC_NETWORK_X25519_HYBRID);mtc_net_group_profile=g;mtc_net_done=mtc_net_passed=mtc_net_cleanup_ok=1;return 0;}
 int mtc_network_landmark_fixture_run(UART_HandleTypeDef *u,MtcNetworkGroup g){(void)u;assert(g==MTC_NETWORK_X25519_HYBRID);mtc_net_group_profile=g;mtc_net_done=mtc_net_passed=mtc_net_cleanup_ok=1;return 0;}
 
 #include LAB_RUNTIME_SOURCE
@@ -167,7 +172,7 @@ int main(void)
     assert(attempts==5 && results==5 && dones==4 && rejections>=4);
     assert(marker_rises==3 && warmup_rises==0);
     /* New routes dispatch to their own group, including correct UART verdicts. */
-    for (unsigned choice=11; choice<=13; ++choice) {
+    for (unsigned choice=11; choice<=18; ++choice) {
         lab_runtime_choice=choice;
         assert(run_selected(&uart,report)==0);
     }

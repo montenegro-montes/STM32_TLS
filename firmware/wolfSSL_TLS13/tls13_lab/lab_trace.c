@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define LAB_TRACE_CAP 40u
-_Static_assert(44u+LAB_TRACE_CAP*9u<=UART_TLS_PAYLOAD_MAX,"Trace report exceeds UART payload");
+_Static_assert(48u+LAB_TRACE_CAP*9u<=UART_TLS_PAYLOAD_MAX,"Trace report exceeds UART payload");
 typedef struct { uint8_t code; uint32_t tick, cycle; } LabTracePoint;
 static LabTracePoint points[LAB_TRACE_CAP];
 static uint8_t count, overflow, cycle_valid, active;
@@ -128,11 +128,13 @@ int lab_trace_tx_drain(UartTlsIo *io)
 int lab_trace_report(UART_HandleTypeDef *uart, UartTlsIo *io,
                      uint8_t mode, uint8_t group, uint8_t scenario,
                      uint8_t passed, int32_t result, uint32_t checks,
-                     uint64_t serial, uint8_t signer_mask)
+                     uint64_t serial, uint8_t signer_mask,
+                     int32_t local_landmark_result)
 {
-    uint8_t payload[44u+LAB_TRACE_CAP*9u];
+    uint8_t payload[48u+LAB_TRACE_CAP*9u];
     uint8_t boot[8], session[8], n=count;
-    uint32_t i, offset=44;
+    uint8_t uart_report[65];
+    uint32_t i, offset=(mode==19u||mode==20u)?48u:44u;
     int ret;
     if(!uart||!io||!io->session_ready)return -1;
     { LAB_SCOPE(scope,LAB_M_UART_RX_TOTAL,0,65535u);
@@ -141,7 +143,17 @@ int lab_trace_report(UART_HandleTypeDef *uart, UartTlsIo *io,
       LAB_BYTES(scope,io->tx_bytes);(void)LAB_RETURN(scope,0); }
     active=0;
     memcpy(boot,io->boot_id,8);memcpy(session,io->session_id,8);
+    /* Snapshot before io_start clears transport state. Export outside TLS windows. */
+    memcpy(uart_report,boot,8);memcpy(uart_report+8,session,8);uart_report[16]=1;
+    { uint32_t values[12]={io->rx_fault,io->overflow_count,io->hal_error,
+        io->framing_errors,io->stale_frames,io->rx_high_water,
+        (io->head-io->tail)&(UART_TLS_RX_CAPACITY-1u),UART_TLS_RX_CAPACITY,
+        io->first_fault_reason,io->first_fault_tick,io->rx_bytes,io->tx_bytes};
+      for(uint32_t j=0;j<12u;++j)put32(uart_report+17u+4u*j,values[j]); }
     if(uart_tls_io_start(io,uart)!=HAL_OK)return -1;
+    if(uart_tls_frame_send(io,20u,uart_report,sizeof(uart_report))!=0){
+        (void)uart_tls_io_stop(io);return -1;
+    }
     /* Extension type 19 precedes the unchanged v1 report. Session IDs bind all
      * fragments; no fragment is emitted until the complete attempt is over. */
     for(uint16_t first=0;first<metric_count || first==0;first+=13u){
@@ -169,7 +181,8 @@ int lab_trace_report(UART_HandleTypeDef *uart, UartTlsIo *io,
         }
     }
     memcpy(payload,boot,8);memcpy(payload+8,session,8);
-    payload[16]=1;payload[17]=mode;payload[18]=passed?1u:0u;
+    payload[16]=(mode==19u||mode==20u)?2u:1u;
+    payload[17]=mode;payload[18]=passed?1u:0u;
     payload[19]=(uint8_t)((cycle_valid?1u:0u)|(overflow?2u:0u));
     put32(payload+20,(uint32_t)result);
     payload[24]=n;
@@ -179,6 +192,7 @@ int lab_trace_report(UART_HandleTypeDef *uart, UartTlsIo *io,
     put32(payload+31,checks);
     put64(payload+35,serial);
     payload[43]=signer_mask;
+    if(payload[16]==2u)put32(payload+44,(uint32_t)local_landmark_result);
     for(i=0;i<n;++i){
         payload[offset++]=points[i].code;
         put32(payload+offset,points[i].tick);offset+=4;

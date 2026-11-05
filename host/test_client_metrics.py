@@ -5,7 +5,7 @@ import struct
 import tempfile
 import unittest
 
-from client_metrics import ENTRY, parse_metrics, assemble_metrics
+from client_metrics import ENTRY, OPERATIONS, parse_metrics, assemble_metrics
 from metric_results import write_metric_results
 
 
@@ -25,6 +25,19 @@ def report():
 
 
 class ClientMetricTests(unittest.TestCase):
+    def test_extended_tls_and_uart_kinds_preserve_parent_and_bytes(self):
+        self.assertEqual([OPERATIONS[k] for k in range(36,45)], [
+            'x25519_keygen', 'x25519_shared_secret', 'client_hello_build_send',
+            'process_reply', 'server_hello_processing',
+            'encrypted_extensions_processing', 'uart_frame_receive',
+            'uart_pending_copy', 'uart_tx_blocking'])
+        data=assemble_metrics(report(),[fragment([
+            row(kind=39,result=0,end_tick=3,end_cycle=240000),
+            row(kind=40,result=0,parent=0,end_tick=1,end_cycle=80000),
+            row(kind=43,result=12,parent=0,end_tick=1,end_cycle=80000,size=12)])])
+        self.assertEqual(data['spans'][1]['parent_id'],0)
+        self.assertEqual(data['spans'][2]['bytes'],12)
+
     def test_counter_snapshot_reports_bytes_without_fictitious_time_or_energy(self):
         data=assemble_metrics(report(),[fragment([row(kind=34,result=0,size=123)])])
         self.assertEqual(data['physical_uart_receive_bytes'],123)

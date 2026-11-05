@@ -123,24 +123,37 @@ same existing CA, preserving historical files. The chosen suite is frozen for
 the menu session; expiry stops later attempts rather than silently rotating
 credentials. MTC public hashes, real UTC windows and key matching are checked.
 
-## Clear artifacts and start fresh
+## Clear campaign data
 
-Select **c. Clear artifacts and start fresh** in the measurement menu. It lists
-the entries in this repository's `artifacts` directory and requires typing
-`CLEAN` before permanent deletion. Enter cancels. Cleanup runs only between
-attempts, with the shared menu lock held. Close other artifact-writing tools.
+Select **c. Clear campaign data (keep calibration and fixtures)**. The menu
+lists only existing campaign output directories: `measurement`, `pcap`,
+`results`, `analysis`, `menu` and `mtc-network` under `artifacts/`.
+Type `CLEAN` to confirm permanent deletion; Enter cancels. Cleanup runs only
+between campaigns with the menu lock held. Close other artifact-writing tools.
 
-It removes existing results, measurements, UART/TCP logs, PCAPs, copied ELFs,
-run environment files, image-ID metadata and generated X.509 fixture suites.
-The active `scenario-menu.lock` file remains in place. Symlinks are unlinked;
-their external targets are not traversed. Repository firmware, original
-certificates/keys under `host` and installed Docker images remain in place.
-After cleanup, an automatically frozen fixture path inside artifacts is reset;
-the next run selects or generates a suite through normal preflight. Use
-`--image` if your existing Docker image has no `mt-tls-lab:local` tag.
+Calibration, signature/X.509 fixtures, provisioning metadata, firmware builds,
+image metadata, power-control logs and all other artifact entries are retained.
+The selected calibration and fixture paths remain active; cleanup does not
+regenerate credentials or trigger calibration. Symlinks in the deletion list
+are unlinked without traversing their targets. Firmware sources, host keys
+and Docker images are retained.
 
-Deletion errors can leave partial contents; the menu reports the error so the
-operator can inspect it before retrying. The agent has not run this cleanup.
+Deletion errors can leave partial campaign output; the menu reports the error.
+This change does not execute cleanup or remove existing results.
+
+## Clear all artifacts
+
+Select **x. Clear ALL artifacts (including calibration and fixtures), then exit**
+to preview every entry under `artifacts/` except the held menu lock. Type
+`DELETE ALL ARTIFACTS` exactly to confirm; Enter cancels. This permanently
+removes campaign data, calibrations, generated credentials/private fixture
+keys, provisioning metadata and saved builds. Sources, host keys outside
+`artifacts/`, backups and Docker images remain untouched.
+
+Full cleanup exits the menu to discard cached paths. Reopen `stm32-measure`
+to prepare fresh credentials and calibration; new public material requires
+rebuilding/flashing matching firmware. VOUT is unchanged: use `p` before
+cleanup if it should be turned off. No cleanup is executed by this change.
 
 ## Power capture
 
@@ -290,7 +303,7 @@ a fresh idle control session, verifies identity/API, queries VOUT, sends
 VOUT is reported without switching it on. AUX and voltage settings are never
 changed. A failed command or final-state check is reported as unconfirmed.
 The action cannot be selected while an attempt is running. In no-meter or
-external-backend mode, use `d` to configure the V3PWR before power control.
+external-backend mode, use `u` to configure the V3PWR before power control.
 
 Selecting `q` with a V3PWR configured asks whether to turn VOUT off before
 exiting. Answer `y` to switch it off and verify, Enter/no to leave it unchanged,
@@ -305,7 +318,7 @@ counts and framing errors. After ten seconds without READY, and periodically
 after that, the menu displays whether no bytes arrived or bytes arrived without
 an accepted runtime announcement. Opening the ST-LINK VCP only proves host-side
 serial access, not MCU power, execution, correct firmware or target UART routing.
-Use menu option `d` between attempts to repeat device setup or choose no-meter
+Use menu option `u` between attempts to repeat device setup or choose no-meter
 mode. For a controlled comparison, keep the same UART explicitly:
 
 ```sh
@@ -383,3 +396,34 @@ and record-ID gaps before relying on acquisition. Later compare actual marker
 edges with the target trace using a validated alignment method. Direct meter
 acquisition, wiring, mode-14 behavior, resource use and energy accuracy remain
 unvalidated. The agent has only read/edited files and consulted documentation.
+
+
+## Thermal preparation in the manual menu
+
+The manual menu uses the same pre-capture settling, cooling guard and `calib`
+as the matrix. This also applies to `--legacy-reset`, with preparation before
+the attempt/GPIO deadlines. A software-trigger fallback retains the thermal
+policy instead of opening an unconditioned capture. Power-off or device changes
+invalidate the menu's cached reference/preparation; turning VOUT on again
+requires the configured initial settling. No-meter/manual external capture
+modes do not query or control the V3PWR.
+
+The active configuration shows the internal reference, initial wait and cooling
+policy. Option `t` checks temperature and prepares the meter while idle, saving
+logs under `artifacts/power-control/thermal-*`; it starts neither TLS nor current
+acquisition. The temperature is still checked before every subsequent capture,
+so `t` is not an override of cooling protection. VOUT remains ON.
+See [thermal policy and limitations](v3pwr-conditioning.md). This reduces
+thermal interruptions but cannot guarantee that the instrument will not
+self-calibrate during a long capture. The change was not executed on hardware.
+
+
+## Ctrl+C
+
+Ctrl+C or SIGTERM requests acquisition/owned-server/bridge cleanup and then
+VOUT OFF, checked on the identified PWR port. Repeated interrupts are ignored
+until cleanup finishes. Evidence is retained; missing samples/end markers are
+not fabricated. An unavailable/busy/disconnected meter is reported explicitly
+as power-off not confirmed. No-meter/external modes send no power commands.
+AUX and output voltage references are not changed, and USB remains powered.
+Normal menu q retains its existing explicit power-off choice.

@@ -61,7 +61,7 @@ The existing V3PWR identity discovery and VOUT controls remain available. Close
 CubeMonitor-Power while the runner accesses the PWR port. Before each campaign,
 the runner checks VOUT and offers to enable it at the existing reference voltage
 if OFF. It leaves an already powered target running, without a power cycle.
-Menu `o` checks/enables VOUT, `p` switches it off, and `d` changes device setup.
+Menu `o` checks/enables VOUT, `p` switches it off, and `u` changes device setup.
 Quitting offers to switch VOUT off. Voltage and AUX settings are preserved.
 Use `--no-meter` to skip instrument discovery and all supply control; in that
 mode the target must already be powered. Power-control logs are saved under

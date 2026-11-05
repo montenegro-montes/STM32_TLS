@@ -12,7 +12,7 @@ SUMMARY = struct.Struct('!8sBHHHHHHi')
 
 
 def request(ready_id, campaign_id, choice, warmups, handshakes, timeout_ms, marker, signature=None):
-    if (type(choice) is not int or choice not in range(1, 14) or
+    if (type(choice) is not int or choice not in range(1, 19) or
             type(warmups) is not int or not 0 <= warmups <= 32 or
             type(handshakes) is not int or handshakes < 1 or warmups + handshakes > 128 or
             type(timeout_ms) is not int or not 1000 <= timeout_ms <= 300000 or type(marker) is not bool):
@@ -38,7 +38,7 @@ def parse_result(payload):
     if len(payload) != ROW.size:
         raise ValueError('Invalid campaign result length')
     cid, index, phase, choice, passed, connected, result, error, ms, cycles, hz, flags = ROW.unpack(payload)
-    if phase not in (0, 1) or passed not in (0, 1) or connected not in (0, 1) or choice not in range(1, 14) or flags & ~7:
+    if phase not in (0, 1) or passed not in (0, 1) or connected not in (0, 1) or choice not in range(1, 19) or flags & ~7:
         raise ValueError('Invalid campaign result fields')
     if bool(passed) != (result == 0) or (connected and flags & 3 != 3):
         raise ValueError('Inconsistent campaign verdict or handshake timing')

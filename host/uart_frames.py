@@ -2,6 +2,8 @@
 import binascii
 
 HELLO, TIME, ACK, DATA, REPORT = 1, 2, 3, 4, 5
+RETRY_INTENT = 21
+RETRY_ACK = 22
 MAX_PAYLOAD = 520
 MAX_FRAME = MAX_PAYLOAD + 6
 
@@ -29,19 +31,24 @@ CHECK_NAMES = (
 
 
 def parse_report(payload):
-    if len(payload) < 44 or payload[16] != 1 or payload[18] not in (0, 1):
+    if len(payload) < 44 or payload[16] not in (1, 2) or payload[18] not in (0, 1):
         raise ValueError('Invalid client report header')
+    base = 48 if payload[16] == 2 else 44
     count = payload[24]
-    if count > 40 or len(payload) != 44 + 9 * count or payload[19] & ~3:
+    if count > 40 or len(payload) != base + 9 * count or payload[19] & ~3:
         raise ValueError('Invalid client report length or flags')
     if payload[29] not in (0, 1, 2, 3):
         raise ValueError('Invalid client group')
     if payload[19] & 1 and not int.from_bytes(payload[25:29], 'big'):
         raise ValueError('Cycle counter has no reported core clock')
-    if payload[17] not in (1, 2, 3, 9, 13):
+    if payload[17] not in (1, 2, 3, 9, 13, 16, 17, 18, 19, 20) or \
+            (payload[16] == 2) != (payload[17] in (19, 20)):
         raise ValueError('Unknown client mode')
+    local_result = int.from_bytes(payload[44:48], 'big', signed=True) if base == 48 else None
+    if payload[17] in (19, 20) and local_result != (-15206 if payload[17] == 19 else -15204):
+        raise ValueError('Unexpected local Landmark rejection reason')
     points = []
-    for offset in range(44, len(payload), 9):
+    for offset in range(base, len(payload), 9):
         code = payload[offset]
         if code not in TRACE_NAMES:
             raise ValueError('Unknown client trace event')
@@ -49,7 +56,7 @@ def parse_report(payload):
                            target_tick_ms=int.from_bytes(payload[offset+1:offset+5], 'big'),
                            target_cycle32=int.from_bytes(payload[offset+5:offset+9], 'big')))
     checks = int.from_bytes(payload[31:35], 'big')
-    mtc = payload[17] in (9, 13)
+    mtc = payload[17] in (9, 13, 16, 17, 18, 19, 20)
     if checks & ~((1 << len(CHECK_NAMES)) - 1) or (not mtc and checks):
         raise ValueError('Invalid client check flags')
     if mtc and payload[18] and checks != (1 << len(CHECK_NAMES)) - 1:
@@ -67,6 +74,7 @@ def parse_report(payload):
                 mtc_serial=(int.from_bytes(payload[35:43], 'big')
                             if mtc and checks & 1 else None),
                 mtc_signer_mask=payload[43] if mtc and checks & 1 else None,
+                local_landmark_result=local_result,
                 points=points)
 
 
@@ -75,6 +83,50 @@ def trace_complete(report):
     if report['overflow'] or not report['passed']:
         return False
     names = [point['event'] for point in report['points']]
+    if report['mode'] in (17,18):
+        # The first connection aborts; the second is a full Standalone TLS.
+        required_counts = {'time_ready': 2, 'authority_begin': 2,
+            'authority_end': 2, 'landmark_import_begin': 1,
+            'landmark_import_end': 1, 'connect_begin': 2,
+            'connect_end': 1, 'cert_begin': 1, 'cert_end': 1,
+            'merkle_begin': 1, 'merkle_end': 1,
+            'cosign_begin': 1, 'cosign_end': 1,
+            'checks_end': 1, 'application_end': 1, 'run_end': 1}
+        if report['mode']==18:
+            required_counts.update(cert_begin=2,mtc_parse_begin=2,mtc_parse_end=2,
+                landmark_proof_begin=1,landmark_proof_end=1,
+                local_free_begin=2,local_free_end=2)
+        if report.get('mtc_signer_mask') != 3 or any(
+                names.count(event) != count for event, count in required_counts.items()):
+            return False
+        if report['mode']==18:
+            first_cert=names.index('cert_begin')
+            second_cert=names.index('cert_begin',first_cert+1)
+            first_release=names.index('local_free_end')
+            second_ready=names.index('time_ready',names.index('time_ready')+1)
+            return (names.index('landmark_import_end') < names.index('connect_begin') <
+                    first_cert < names.index('landmark_proof_begin') <
+                    names.index('landmark_proof_end') < first_release < second_ready <
+                    names.index('connect_begin',names.index('connect_begin')+1) <
+                    second_cert < names.index('cert_end') < names.index('connect_end') <
+                    names.index('run_end'))
+        return (names.index('landmark_import_end') < names.index('connect_begin') <
+                names.index('time_ready', names.index('time_ready') + 1) <
+                names.index('connect_begin', names.index('connect_begin') + 1) <
+                names.index('cert_begin') < names.index('connect_end') <
+                names.index('run_end'))
+    if report['mode'] in (16, 19, 20) and report.get('mtc_signer_mask') != 3:
+        return False
+    if report['mode'] == 16 and (
+            any(name.startswith('landmark_import_') or
+                name.startswith('landmark_proof_') for name in names)):
+        return False
+    if report['mode'] in (19, 20) and any(
+            name.startswith('landmark_proof_') for name in names):
+        return False
+    if report['mode'] in (19, 20) and report.get('local_landmark_result') != (
+            -15206 if report['mode'] == 19 else -15204):
+        return False
     required = ['time_ready', 'connect_begin', 'connect_end', 'checks_end',
                 'application_end', 'run_end']
     if report['mode'] in (1, 2, 3):
@@ -82,11 +134,13 @@ def trace_complete(report):
     else:
         required += ['authority_begin', 'authority_end', 'cert_begin', 'cert_end',
                      'mtc_parse_begin', 'mtc_parse_end', 'peer_key_begin', 'peer_key_end']
-        if report['mode'] == 9:
+        if report['mode'] in (9, 16, 19, 20):
             required += ['merkle_begin', 'merkle_end', 'cosign_begin', 'cosign_end']
         else:
             required += ['landmark_import_begin', 'landmark_import_end',
                          'landmark_proof_begin', 'landmark_proof_end']
+    if report['mode'] in (19, 20):
+        required += ['landmark_import_begin', 'landmark_import_end']
     if any(names.count(name) != 1 for name in required):
         return False
     positions = {name: names.index(name) for name in required}
@@ -108,7 +162,7 @@ def trace_complete(report):
         return False
     if not positions['connect_begin'] < positions['cert_begin'] < positions['cert_end'] < positions['connect_end']:
         return False
-    if report['mode'] == 13 and not (positions['authority_end'] <
+    if report['mode'] in (13, 19, 20) and not (positions['authority_end'] <
                                      positions['landmark_import_begin'] <
                                      positions['landmark_import_end'] <
                                      positions['connect_begin']):
@@ -170,3 +224,29 @@ class Decoder:
                 continue
             self.buffer.append(value)
         return frames
+
+
+UART_DIAGNOSTICS = 20
+UART_FAULT_REASONS = {0: 'none', 1: 'rx_start_failed', 2: 'rx_abort_failed',
+                      3: 'rx_ring_overflow', 4: 'rx_rearm_failed',
+                      5: 'hal_uart_error', 6: 'tx_failed'}
+
+
+def parse_uart_diagnostics(payload):
+    """Decode a bounded post-attempt snapshot, separate from TLS DATA."""
+    if len(payload) != 65 or payload[16] != 1:
+        raise ValueError('Invalid UART diagnostics version/length')
+    names = ('rx_fault', 'overflow_count', 'hal_error', 'framing_errors',
+             'stale_frames', 'rx_high_water', 'rx_buffered', 'rx_capacity',
+             'first_fault_reason', 'first_fault_tick_ms', 'rx_bytes', 'tx_bytes')
+    report = dict(zip(names, (int.from_bytes(payload[i:i+4], 'big')
+                             for i in range(17,65,4))))
+    capacity=report['rx_capacity']
+    if (report['rx_fault'] not in (0,1) or not capacity or capacity & (capacity-1) or
+            report['rx_high_water'] >= capacity or report['rx_buffered'] >= capacity or
+            report['first_fault_reason'] not in UART_FAULT_REASONS):
+        raise ValueError('Invalid UART diagnostics values')
+    report.update(boot_id=payload[:8].hex(),session_id=payload[8:16].hex(),version=1,
+                  first_fault=UART_FAULT_REASONS[report['first_fault_reason']],
+                  source='STM32 post-attempt snapshot; no reset persistence')
+    return report

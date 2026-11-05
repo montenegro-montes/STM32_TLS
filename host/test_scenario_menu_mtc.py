@@ -17,6 +17,9 @@ class MTCMenuTests(unittest.TestCase):
         args = SimpleNamespace(board_wait=60, baud=115200, attempt_timeout=300,
                                image=None, results=None, port=None, verbose=False)
         for scenario in SCENARIOS[6:]:
+            if scenario[1] in ('mtc-landmark-unavailable', 'mtc-reconnect', 'mtc-coverage-reconnect',
+                               'mtc-landmark-expired', 'mtc-landmark-corrupted'):
+                continue
             with self.subTest(scenario=scenario[0]):
                 self.assertNotIn('[mode', scenario[0])
                 command = mtc_launcher_command(scenario, args, Path('/tmp/key.pem'),
@@ -27,6 +30,19 @@ class MTCMenuTests(unittest.TestCase):
                                  else 'standalone')
                 self.assertIn('--mode12-verified' if scenario[1] == 'mtc-landmark'
                               else '--mode8-verified', command)
+
+    def test_pair_cases_do_not_enter_single_credential_launcher(self):
+        from scenario_menu import launch_mtc_network
+        args = SimpleNamespace(board_wait=60, baud=115200, attempt_timeout=300,
+                               image=None, results=None, port=None, verbose=False)
+        for choice in (14, 15, 16, 17, 18):
+            scenario = SCENARIOS[choice-1]
+            with self.subTest(choice=choice):
+                with self.assertRaisesRegex(ValueError, 'stm32-measure'):
+                    mtc_launcher_command(scenario, args, Path('/tmp/key.pem'),
+                                         Path('/tmp/firmware.elf'))
+                with self.assertRaisesRegex(ValueError, str(choice)):
+                    launch_mtc_network(scenario, args, None, None, None)
 
     def test_launcher_releases_lock_and_restores_menu_bridge(self):
         class Bridge:

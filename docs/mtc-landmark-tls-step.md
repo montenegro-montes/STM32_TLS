@@ -62,7 +62,7 @@ cd /Users/joseantoniomontenegromontes/STM32CubeIDE/STM32_TLS
 Or use the dedicated runner after the mode-12 board check:
 
 ```sh
-./bin/stm32-mtc --profile landmark --group P-256 \
+python3 host/mtc_network_run.py --profile landmark --group P-256 \
   --run --mode12-verified
 ```
 

@@ -44,8 +44,12 @@ def write_metric_results(directory, campaign):
             entry = dict(span, campaign_id=campaign['campaign']['campaign_id'],
                          attempt_id=identity, index=attempt['index'], phase=attempt['phase'],
                          scenario=attempt['scenario'], signature_profile=campaign.get('signature_profile'),
-                         case='x509' if mode in (1,2,3) else 'mtc' if mode in (9,13) else None,
-                         mtc_mode='standalone' if mode==9 else 'landmark' if mode==13 else None,
+                         case='x509' if mode in (1,2,3) else 'mtc' if mode in (9,13,16,17,18,19,20) else None,
+                         mtc_mode='standalone' if mode==9 else 'landmark' if mode==13 else
+                                  'landmark-unavailable' if mode==16 else 'reconnect' if mode==17 else
+                                  'coverage-reconnect' if mode==18 else
+                                  'landmark-expired' if mode==19 else
+                                  'landmark-corrupted' if mode==20 else None,
                          client_mode=mode, requested_group=requested_group,
                          reported_group_id=verdict.get('group'),
                          x509_depth=campaign.get('x509_depth'), firmware_sha256=campaign.get('firmware_sha256'),
@@ -56,7 +60,8 @@ def write_metric_results(directory, campaign):
                          capture_id=campaign['campaign']['campaign_id'],
                          energy_j=raw.get('energy_j'), energy_adjusted_estimated_j=adjusted.get('energy_j'),
                          energy_status=raw.get('status','UNAVAILABLE'),
-                         energy_reason=raw.get('reason','No associated resolved sampled-current window'),
+                         energy_reason=raw.get('reason', '' if raw.get('status') == 'ESTIMATED' else
+                                               'No associated resolved sampled-current window'),
                          energy_measurement_state=('RESOLUTION_INSUFFICIENT' if
                              'resolution' in raw.get('reason','').lower() else raw.get('status','UNAVAILABLE')),
                          energy_adjusted_status=adjusted.get('status','UNAVAILABLE'))

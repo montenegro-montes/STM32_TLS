@@ -28,7 +28,7 @@ class SignatureCampaignTests(unittest.TestCase):
                 signature_profile='P-256/SHA-256',valid_from=0,valid_until=4102444800,
                 files={'root.der':hashlib.sha256(material).hexdigest()})))
             args=SimpleNamespace(signature='P-256/SHA-256',signature_fixtures=root,legacy_reset=False)
-            self.assertEqual(selected_fixture(args)[0],folder)
+            self.assertEqual(selected_fixture(args)[0],folder.resolve())
             (folder/'root.der').write_bytes(b'changed root')
             with self.assertRaises(ValueError):selected_fixture(args)
             args.legacy_reset=True

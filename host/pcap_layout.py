@@ -5,7 +5,13 @@ import re
 
 
 def campaign_label(case, group, signature):
-    modes = {'x509': 'x509', 'mtc-standalone': 'mtcStandalone', 'mtc-landmark': 'mtcLandmark'}
+    modes = {'x509': 'x509', 'mtc-standalone': 'mtcStandalone',
+             'mtc-landmark': 'mtcLandmark',
+             'mtc-landmark-unavailable': 'mtcLandmarkUnavailable',
+             'mtc-reconnect': 'mtcReconnect',
+             'mtc-coverage-reconnect': 'mtcCoverageReconnect',
+             'mtc-landmark-expired': 'mtcLandmarkExpired',
+             'mtc-landmark-corrupted': 'mtcLandmarkCorrupted'}
     return '-'.join(re.sub(r'[^A-Za-z0-9_-]+', '-', value).strip('-')
                     for value in (modes[case], group, signature))
 

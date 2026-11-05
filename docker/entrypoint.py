@@ -68,7 +68,10 @@ def stop_process(process):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--case', choices=('x509', 'mtc-standalone', 'mtc-landmark'), required=True)
+    parser.add_argument('--case', choices=('x509', 'mtc-standalone', 'mtc-landmark',
+                                          'mtc-landmark-unavailable', 'mtc-reconnect',
+                                          'mtc-coverage-reconnect', 'mtc-landmark-expired',
+                                          'mtc-landmark-corrupted'), required=True)
     parser.add_argument('--group', choices=GROUPS, required=True)
     parser.add_argument('--scenario', choices=SCENARIOS, default='valid')
     parser.add_argument('--repetitions', type=int, default=1)
@@ -83,6 +86,13 @@ def main():
     parser.add_argument('--mtc-cert', help='certificate path relative to --fixtures')
     parser.add_argument('--mtc-key', help='laboratory key path relative to --fixtures')
     parser.add_argument('--mtc-id', help='selected server credential ID from the MTC fixture')
+    parser.add_argument('--mtc-standalone-trust')
+    parser.add_argument('--mtc-landmark-id')
+    parser.add_argument('--mtc-landmark-trust')
+    parser.add_argument('--mtc-landmark-cert')
+    parser.add_argument('--mtc-landmark-key')
+    parser.add_argument('--mtc-ca')
+    parser.add_argument('--mtc-ca-root')
     parser.add_argument('--signature',default='P-256/SHA-256')
     parser.add_argument('--sigalg')
     parser.add_argument('--generated-credentials',action='store_true',
@@ -102,6 +112,16 @@ def main():
     if not OPENSSL.is_file():
         parser.error('The base image must provide /opt/mtc/openssl.sh')
     fixtures = args.fixtures.resolve()
+    pair_options = (args.mtc_standalone_trust, args.mtc_landmark_id,
+                    args.mtc_landmark_trust, args.mtc_landmark_cert,
+                    args.mtc_landmark_key, args.mtc_ca, args.mtc_ca_root)
+    pair_requested = any(pair_options)
+    if args.case in ('mtc-landmark-unavailable', 'mtc-reconnect', 'mtc-coverage-reconnect',
+                     'mtc-landmark-expired', 'mtc-landmark-corrupted') and (
+            not all(pair_options) or args.group != 'X25519MLKEM768'):
+        parser.error('MTC pair cases require both candidates and X25519MLKEM768')
+    if pair_requested and (args.case == 'x509' or not all(pair_options)):
+        parser.error('MTC server pair requires all seven pair arguments and an MTC case')
     intermediate_pems=[];wire_hashes=[]
     if args.case == 'x509':
         if any((args.mtc_cert, args.mtc_key, args.mtc_id)):
@@ -140,6 +160,15 @@ def main():
             parser.error('--mtc-id must be the dotted identifier from the fixture')
         certificate = fixture_path(parser, fixtures, args.mtc_cert)
         key = fixture_path(parser, fixtures, args.mtc_key)
+        if pair_requested:
+            if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)+', args.mtc_landmark_id):
+                parser.error('--mtc-landmark-id must be a dotted identifier')
+            standalone_trust = fixture_path(parser, fixtures, args.mtc_standalone_trust)
+            landmark_trust = fixture_path(parser, fixtures, args.mtc_landmark_trust)
+            landmark_cert = fixture_path(parser, fixtures, args.mtc_landmark_cert)
+            landmark_key = fixture_path(parser, fixtures, args.mtc_landmark_key)
+            mtc_ca = fixture_path(parser, fixtures, args.mtc_ca)
+            mtc_ca_root = fixture_path(parser, fixtures, args.mtc_ca_root)
         fixture_manifest = None
         fixture_info = None
 
@@ -174,6 +203,14 @@ def main():
         'certificate_path': str(certificate), 'certificate_sha256_pem': sha256(certificate),
         'fixture_manifest_sha256': sha256(fixture_manifest) if fixture_manifest else None,
         'fixture_info': fixture_info, 'mtc_selected_id': args.mtc_id,
+        'mtc_server_pair': pair_requested,
+        'mtc_landmark_id': args.mtc_landmark_id if pair_requested else None,
+        'mtc_pair_file_sha256': ({
+            'standalone_trust': sha256(standalone_trust),
+            'landmark_trust': sha256(landmark_trust),
+            'landmark_cert': sha256(landmark_cert),
+            'ca': sha256(mtc_ca), 'ca_root': sha256(mtc_ca_root),
+        } if pair_requested else None),
         'runner_sha256': sha256(Path(__file__)), 'x509_server_sha256': sha256(X509_SERVER),
         'attempt_timeout_s': args.attempt_timeout,
         'connection_timeout_s': args.connection_timeout,
@@ -219,10 +256,18 @@ def main():
             command = [str(OPENSSL), 's_server', '-accept', '4443', '-tls1_3',
                        '-groups', args.group, '-ciphersuites', 'TLS_AES_128_GCM_SHA256',
                        '-cert', str(certificate), '-key', str(key),
-                       '-num_tickets', '0', '-state', '-rev', '-naccept', '1',
+                       '-num_tickets', '0', '-state', '-rev', '-naccept',
+                        '2' if args.case in ('mtc-reconnect', 'mtc-coverage-reconnect') else '1',
                        '-keylogfile', str(keylog)]
             if args.case != 'x509':
                 command += ['-mtc_id', args.mtc_id]
+                if pair_requested:
+                    command += ['-mtc_standalone_trust', str(standalone_trust),
+                                '-mtc_landmark_id', args.mtc_landmark_id,
+                                '-mtc_landmark_trust', str(landmark_trust),
+                                '-mtc_landmark_cert', str(landmark_cert),
+                                '-mtc_landmark_key', str(landmark_key),
+                                '-mtc_ca', str(mtc_ca), '-mtc_ca_root', str(mtc_ca_root)]
             if generated_credentials:
                 command += ['-sigalgs',selection.sigalg]
             if chain_file is not None:

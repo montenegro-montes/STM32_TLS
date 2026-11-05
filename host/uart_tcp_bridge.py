@@ -21,7 +21,8 @@ import termios
 import time
 from session_control import SessionControl
 from evidence import Evidence, stamp
-from uart_frames import HELLO, TIME, ACK, DATA, REPORT, Decoder, encode, parse_report
+from uart_frames import HELLO, TIME, ACK, DATA, REPORT, RETRY_INTENT, RETRY_ACK, Decoder, encode, parse_report
+from uart_frames import UART_DIAGNOSTICS, parse_uart_diagnostics
 from client_metrics import METRICS, parse_metrics
 import campaign_protocol as cp
 from runtime_control import (READY, SELECT, SELECT_ACK, VERSION, RuntimeControl,
@@ -32,6 +33,14 @@ def event(name, **fields):
     print('BRIDGE_EVENT ' + json.dumps({
         'event': name, 'utc': datetime.now(timezone.utc).isoformat(),
         'monotonic': time.monotonic(), **stamp(), **fields}), flush=True)
+
+
+def valid_retry_intent(payload, boot, session, attempt_id, controlled, state):
+    return (len(payload) == 17 and payload[-1] in (1,2) and
+            boot is not None and session is not None and
+            payload[:8] == boot and payload[8:16] == session and
+            attempt_id is not None and controlled and
+            state in ('ACTIVE', 'WAIT_BOOT'))
 
 
 def run_port(args, serial, evidence):
@@ -59,6 +68,7 @@ def run_port(args, serial, evidence):
     server_warning = False
     uplink = downlink = 0
     ack_deadline = None
+    retry_intent = False
     observed_errors = 0
     uart_rx_bytes = uart_rx_frames = 0
     next_uart_status = time.monotonic()
@@ -157,6 +167,7 @@ def run_port(args, serial, evidence):
                             selection_confirmed = False
                             boot = session = time_packet = None
                             attempt_id = ack_deadline = None
+                            retry_intent = False
                             uplink = downlink = 0
                             state = 'WAIT_SELECTION'
                             event('runtime_ready', ready_id=runtime_nonce.hex(),
@@ -256,12 +267,36 @@ def run_port(args, serial, evidence):
                                            core_clock_hz=int.from_bytes(payload[17:21],'big'))
                                       if len(payload)==21 else None))
                         pending_probe = None
+                    elif kind == RETRY_INTENT:
+                        if valid_retry_intent(payload, boot, session, attempt_id,
+                                              control is not None, state):
+                            event('retry_intent', attempt_id=attempt_id,
+                                  boot_id=boot.hex(), session_id=session.hex(),
+                                  reason=('pinned_a2_coverage' if payload[-1]==2 else
+                                          'trust_anchor_selection_mismatch'))
+                            # The client has abandoned this TLS connection. Stop
+                            # forwarding its remaining server ciphertext before
+                            # it starts a fresh UART time/bootstrap session.
+                            close_tcp('MTC retry intent')
+                            state = 'WAIT_BOOT'
+                            send_frame(RETRY_ACK, boot + session)
+                            retry_intent = True
+                            event('retry_ack_sent', attempt_id=attempt_id,
+                                  boot_id=boot.hex(), session_id=session.hex())
+                        else:
+                            event('retry_intent_rejected', attempt_id=attempt_id)
                     elif kind == HELLO and len(payload) == 8:
                         if runtime is not None and not selection_confirmed:
                             event('runtime_rejected', reason='TLS boot before selection ACK')
                             continue
                         if payload != boot:
+                            retry_rearmed = bool(retry_intent and control and boot is not None and
+                                attempt_id and control.rearm_retry(boot.hex(), payload.hex()))
+                            retry_intent = False
                             close_tcp('new STM32 boot')
+                            if retry_rearmed:
+                                event('retry_rearmed', attempt_id=attempt_id,
+                                      previous_boot_id=boot.hex(), next_boot_id=payload.hex())
                             boot, session = payload, secrets.token_bytes(8)
                             attempt_id = None
                             state = 'WAIT_SERVER'
@@ -286,6 +321,17 @@ def run_port(args, serial, evidence):
                             if len(queued) > 131072:
                                 close_tcp('TCP uplink queue exceeded bound')
                                 state = 'WAIT_BOOT'
+                    elif kind == UART_DIAGNOSTICS:
+                        try:
+                            diagnostic = parse_uart_diagnostics(payload)
+                            if (attempt_id is None or boot is None or session is None or
+                                    diagnostic['boot_id'] != boot.hex() or
+                                    diagnostic['session_id'] != session.hex() or
+                                    state not in ('ACTIVE', 'WAIT_BOOT')):
+                                raise ValueError('UART diagnostics session mismatch')
+                            event('client_uart_diagnostics', attempt_id=attempt_id, report=diagnostic)
+                        except ValueError as exc:
+                            event('client_uart_diagnostics_rejected', reason=str(exc), **context())
                     elif kind == METRICS:
                         try:
                             fragment = parse_metrics(payload)

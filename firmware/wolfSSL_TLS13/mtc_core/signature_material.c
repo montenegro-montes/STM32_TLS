@@ -37,8 +37,24 @@ int lab_signature_mtc_run(UART_HandleTypeDef *uart,MtcNetworkGroup group,int lan
     config.pins=&p->pins;config.policy=&policy;config.expected_dns=name;
     config.expected_dns_len=sizeof(name)-1;config.group=group;config.phase_timeout_ms=300000u;
     if(!landmark)return mtc_network_run(uart,&config);
+    if(landmark==2)return mtc_network_run_landmark_unavailable(uart,&config);
+    if(landmark!=1&&landmark!=3&&landmark!=4&&landmark!=5&&landmark!=6)
+        return MTC_NETWORK_ERR_ARGUMENT;
+    if(landmark==4){
+        static const uint8_t zero[32]={0};
+        if(lab_runtime_signature<3u||lab_runtime_signature>5u||
+           memcmp(p->a2_landmark_certificate_sha256,zero,32)==0)
+            return MTC_NETWORK_ERR_ARGUMENT;
+        config.a2_expected_certificate_sha256=p->a2_landmark_certificate_sha256;
+    }
     memcpy(provision.ca_binary,p->ca_id,p->ca_id_len);provision.ca_binary_len=p->ca_id_len;
-    memcpy(provision.mts1_sha256,p->mts1_pin,32);provision.log_number=1;provision.retained_landmark=1;
+    memcpy(provision.mts1_sha256,p->mts1_pin,32);provision.log_number=1;
+    provision.retained_landmark=landmark==3?2:1;
     provision.valid_from=p->valid_from;provision.valid_until=p->valid_until;
-    return mtc_network_run_landmark(uart,&config,&provision,p->mts1.data,p->mts1.len);
+    return landmark==5?
+        mtc_network_run_local_landmark_expired(uart,&config,&provision,p->mts1.data,p->mts1.len):landmark==6?
+        mtc_network_run_local_landmark_corrupted(uart,&config,&provision,p->mts1.data,p->mts1.len):landmark==4?
+        mtc_network_run_coverage_reconnect(uart,&config,&provision,p->mts1.data,p->mts1.len):landmark==3?
+        mtc_network_run_reconnect(uart,&config,&provision,p->mts1.data,p->mts1.len):
+        mtc_network_run_landmark(uart,&config,&provision,p->mts1.data,p->mts1.len);
 }

@@ -45,6 +45,7 @@ int lab_trace_energy_anchor(uint32_t *tick, uint32_t *cycle, uint32_t *hz);
 int lab_trace_report(UART_HandleTypeDef *uart, UartTlsIo *io,
                      uint8_t mode, uint8_t group, uint8_t scenario,
                      uint8_t passed, int32_t result, uint32_t checks,
-                     uint64_t serial, uint8_t signer_mask);
+                     uint64_t serial, uint8_t signer_mask,
+                     int32_t local_landmark_result);
 
 #endif

@@ -20,7 +20,7 @@ Prepare a private plan without starting serial, Docker, the instrument or the
 board:
 
 ```sh
-./bin/stm32-energy plan --output artifacts/energy/pilot-01 --repetitions 1
+python3 host/energy_campaign.py plan --output artifacts/energy/pilot-01 --repetitions 1
 ```
 
 The command refuses an existing directory. The six entries rotate their
@@ -163,7 +163,7 @@ After a future manual attempt, copy the raw instrument export into the run
 folder, optionally with the corresponding host attempt JSON and exact ELF:
 
 ```sh
-./bin/stm32-energy preserve \
+python3 host/energy_campaign.py preserve \
   --campaign artifacts/energy/pilot-01 \
   --run-id r001-x509-p256 \
   --power-file /absolute/path/to/raw-capture.stpm \

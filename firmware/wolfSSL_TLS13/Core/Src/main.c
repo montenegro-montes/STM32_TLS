@@ -21,6 +21,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "crypto_tests.h"
+#include "crypto_bench.h"
 #include "lab_tls_client.h"
 #include "test_tls_verification.h"
 #include "uart_tls_io.h"
@@ -42,8 +43,10 @@
 /* USER CODE END PTD */
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* 14 = persistent UART campaigns and legacy selections; no debugger required.
- * 13 = landmark MTC TLS network; 12 = offline landmark TLS adapter;
+/* 16 = local Landmark unavailable, direct Standalone network selection;
+ * 14 = persistent UART campaigns and legacy selections; no debugger required.
+ * 13 = landmark MTC TLS network;
+ * 12 = offline landmark TLS adapter;
  * 11 = offline complete landmark credential;
  * 10 = offline landmark store/membership;
  * 9 = standalone MTC TLS network; 8 = offline TLS adapter contract;
@@ -53,7 +56,9 @@
  * 3 = hybrid TLS;
  * 2 = X.509 cases;
  * 1 = classical TLS; 0 = existing crypto tests and UART echo. */
+#ifndef LAB_RUN_TLS13
 #define LAB_RUN_TLS13 14
+#endif
 /* MB1312 default X2 LSE crystal; set to 0 to reproduce the unreferenced baseline. */
 #ifndef LAB_USE_LSE_MSI_REFERENCE
 #define LAB_USE_LSE_MSI_REFERENCE 1
@@ -88,7 +93,8 @@ static void finish_network_trace(uint8_t mode, uint8_t group, uint8_t scenario,
   uint32_t checks = 0;
   uint64_t serial = 0;
   uint8_t signer_mask = 0;
-  if (mode == 9u || mode == 13u) {
+  if (mode == 9u || mode == 13u || mode == 16u || mode == 17u || mode == 18u ||
+      mode == 19u || mode == 20u) {
     if (mtc_net_credential_ok) checks |= LAB_CHECK_CREDENTIAL;
     if (mtc_net_native_certverify_ok) checks |= LAB_CHECK_CERT_VERIFY;
     if (mtc_net_native_finished_state_ok) checks |= LAB_CHECK_FINISHED;
@@ -105,7 +111,8 @@ static void finish_network_trace(uint8_t mode, uint8_t group, uint8_t scenario,
   lab_trace_mark(LAB_EV_RUN_END);
   lab_trace_report_result = lab_trace_report(&hlpuart1, &lab_uart,
                                              mode, group, scenario, passed, result,
-                                             checks, serial, signer_mask);
+                                             checks, serial, signer_mask,
+                                             mtc_net_landmark_store_result);
 }
 /* USER CODE END 0 */
 /**
@@ -132,7 +139,18 @@ int main(void)
   MX_RNG_Init();
   MX_LPUART1_UART_Init();
   /* USER CODE BEGIN 2 */
-#if LAB_RUN_TLS13 == 14
+#if LAB_RUN_TLS13 == 16
+  lab_trace_begin();
+  HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(LPUART1_IRQn);
+  (void)mtc_network_landmark_unavailable_fixture_run(&hlpuart1, MTC_NETWORK_X25519_HYBRID);
+  finish_network_trace(16u, (uint8_t)mtc_net_group_profile, 255u,
+                       (uint8_t)(mtc_net_done && mtc_net_passed), mtc_net_result);
+  __NOP(); /* Inspect mtc_net_landmark_unavailable and Standalone verifier. */
+#elif LAB_RUN_TLS13 == 15
+  /* Separate MCU-only primitive benchmark. The TLS campaign stays mode 14. */
+  (void)lab_crypto_bench_run(&hlpuart1);
+#elif LAB_RUN_TLS13 == 14
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);
   for (;;) {

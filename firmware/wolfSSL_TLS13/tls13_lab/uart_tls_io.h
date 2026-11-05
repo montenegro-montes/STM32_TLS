@@ -4,7 +4,12 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfio.h>
-#define UART_TLS_RX_CAPACITY 16384u
+/* Buffer the server flight while slow SLH-DSA certificate checks occupy
+ * the foreground. The 64 KiB default adds 48 KiB versus the optional
+ * 16 KiB MTC experiment; diagnostics report actual peak occupancy. */
+#ifndef UART_TLS_RX_CAPACITY
+#define UART_TLS_RX_CAPACITY 65536u
+#endif
 #define UART_TLS_DATA_MAX 512u
 #define UART_TLS_PAYLOAD_MAX (8u + UART_TLS_DATA_MAX)
 #define UART_TLS_FRAME_MAX (4u + UART_TLS_PAYLOAD_MAX + 2u)
@@ -13,12 +18,15 @@
 #define UART_TLS_F_ACK 3u
 #define UART_TLS_F_DATA 4u
 #define UART_TLS_F_REPORT 5u
+#define UART_TLS_F_RETRY_INTENT 21u
+#define UART_TLS_F_RETRY_ACK 22u
 /* Foreground owns the frame parser; ISR only produces raw ring bytes. */
 typedef struct {
     UART_HandleTypeDef* uart;
     uint8_t rx[UART_TLS_RX_CAPACITY], irq_byte;
     volatile uint32_t head, tail, rx_bytes, tx_bytes;
     volatile uint32_t overflow_count, hal_error, rx_fault;
+    volatile uint32_t rx_high_water, first_fault_reason, first_fault_tick;
     uint32_t rx_wait_ms;
     uint8_t boot_id[8], session_id[8];
     uint32_t session_ready;

@@ -55,6 +55,29 @@ TLS connection, amortized application session or batch microbenchmark is added.
 If a short operation needs batching, that is a separate future benchmark,
 not an exact decomposition of a live handshake.
 
+## Additional spans for handshake residual B
+
+The firmware now records X25519 key generation in preparation A and the
+X25519 shared-secret call in handshake B. ClientHello construction/send,
+ProcessReply, ServerHello handling and EncryptedExtensions handling are
+inclusive message scopes. The offline analysis subtracts already attributed
+child windows before labeling their remaining energy; it does not add parent
+and child energy. These scopes expose time spent outside the prior crypto,
+certificate, Finished and TLS callback windows.
+
+The UART path also records the blocking HAL transmit call, frame receive loop
+and pending-data copy as children of the existing UART/TLS callback scopes.
+The receive loop includes polling and waiting; its energy is MCU energy during
+that wait, not proof of radio or wire energy. These short nested spans are
+exported as individual calls and must not be added to their parent callback.
+We avoid per-byte probes to limit timing disturbance and RAM span overflow.
+
+The metric IDs are appended to the existing v1 schema, so older captures are
+readable and show these operations as absent. New captures require the updated
+`host/client_metrics.py` decoder. A missing span is not zero energy. Incomplete
+or overflowed captures cannot support an exclusive B breakdown; a nonzero B
+residual remains explicitly unattributed until measured by a bounded span.
+
 ## Protocol, results and accounting
 
 The existing v3 DATA framing and v1 client verdict stay unchanged. Type 19
@@ -186,3 +209,29 @@ Board handshakes, largest-signature dynamic RAM, D=3/4 rejection behavior,
 GPIO alignment, analog calibration and overhead remain physical validation.
 The measured system is the STM32 supplied through VOUT over UART, not a
 radio and not the Mac/USB bridge.
+
+
+## UART failure diagnostics
+
+After rebuilding/flashing the updated firmware, frame type 20 exports a
+versioned, boot/session-bound transport snapshot before the existing metrics
+and verdict. It records RX fault, ring overflow count, accumulated HAL error
+mask, CRC/framing and stale-frame counts, peak/current ring occupancy,
+capacity, first fault reason/tick, and physical RX/TX counters. The snapshot
+is taken before UART report reinitialization clears the original state.
+No diagnostic text or extra frame is sent during the measured TLS operation.
+
+The bridge preserves `client_uart_diagnostics` events; the matching host
+attempt JSON adds `uart_diagnostics`, and the menu displays the first cause,
+overflow count, HAL mask and peak occupancy. Old firmware has no snapshot.
+This diagnoses transport failures; it does not implement flow control.
+As an initial mitigation for slow SLH-DSA checks, the RX ring is increased
+from 16 KiB to 64 KiB (+48 KiB static RAM). This does not guarantee arbitrary
+server-flight sizes or verification delays. Check linker RAM usage and the
+reported peak/overflow counters; successful linking alone does not establish
+sufficient runtime heap/stack. Timing/energy comparisons must identify this
+firmware change, and empirical synchronization compatibility must be checked. Values are not retained across MCU resets: a reset or
+fatal fault before report export can still leave diagnostics unavailable.
+The first cause codes are 1=RX start, 2=RX abort, 3=ring overflow, 4=RX rearm,
+5=HAL UART callback, 6=TX failure; zero means no recorded UART fault.
+This extension is prepared but has not been built or hardware-tested here.

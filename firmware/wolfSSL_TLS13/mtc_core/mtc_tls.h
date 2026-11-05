@@ -8,6 +8,7 @@
 #define MTC_TLS_ERR_WIRE (-14802)
 #define MTC_TLS_ERR_NEGOTIATION (-14803)
 #define MTC_TLS_ERR_KEY (-14804)
+#define MTC_TLS_ERR_A2_COVERAGE (-14805)
 #define MTC_TLS_MAX_EXTENSIONS 4096u
 typedef uint64_t (*MtcTlsClock)(void *argument);
 typedef struct {
@@ -17,9 +18,14 @@ typedef struct {
     size_t expected_dns_len;
     MtcTlsClock clock;
     void *clock_argument;
+    /* Lab A2 only: independently pinned exact valid out-of-subtree certificate. */
+    const uint8_t *a2_expected_certificate_sha256;
 } MtcTlsConfig;
 typedef struct {
     unsigned offered, available, credential_verified, signer_mask;
+    /* Exact authenticated CA ID found in a well-formed EE list. This
+     * only permits a fresh attempt; it does not authenticate the peer. */
+    unsigned standalone_available;
     uint64_t serial;
     int last_result;
 } MtcTlsStatus;

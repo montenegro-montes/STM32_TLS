@@ -52,7 +52,7 @@ def sign(openssl, selection, path, message, directory):
     return signature
 
 
-def build_one(openssl, selection, directory, core, key_algorithm=None):
+def build_one(openssl, selection, directory, core, key_algorithm=None, a2_coverage_pair=False):
     directory.mkdir(mode=0o700)
     now=datetime.now(timezone.utc).replace(microsecond=0)
     first,last=now-timedelta(minutes=5),now+timedelta(days=7)
@@ -81,13 +81,14 @@ def build_one(openssl, selection, directory, core, key_algorithm=None):
     def certificate(body,issuer):
         return core.seq(body,alg,core.der(3,b'\0'+sign(openssl,selection,directory/(issuer+'-key.pem'),body,directory)))
     root=certificate(tbs(1,root_name,root_name,public['root'],[bc(True),ku(True)]),'root')
+    max_serial=(1<<48)+(1 if a2_coverage_pair else 0)
     ca=certificate(tbs(2,root_name,core.name(caid),public['ca'],
                       [bc(True),ext('2.5.29.15',core.der(3,b'\x02\x04'),True),
-                       ext('1.3.6.1.5.5.7.1.38',core.seq(alg,core.integer(1<<48),core.integer((1<<48)+1)),True)]),'root')
+                       ext('1.3.6.1.5.5.7.1.38',core.seq(alg,core.integer(1<<48),core.integer(max_serial)),True)]),'root')
     authority=b'MCA2'+core.vec(caid.encode(),1)+core.uint(2,2)
     for identity,spki in ((caid,public['ca']),(cosigner,public['cosigner'])):
         authority+=core.vec(identity.encode(),1)+core.vec(spki,3)
-    authority+=core.uint(1,2)+core.uint(1<<48,8)+core.uint((1<<48)+1,8)
+    authority+=core.uint(1,2)+core.uint(1<<48,8)+core.uint(max_serial,8)
     # Isolated negative CA; never overwrite or trust it in firmware.
     alien=certificate(tbs(3,cn('Untrusted'),cn('Untrusted'),public['cosigner'],[bc(True),ku(True)]),'cosigner')
     x509=directory/'x509/verification_certs';x509.mkdir(parents=True)
@@ -114,20 +115,62 @@ def build_one(openssl, selection, directory, core, key_algorithm=None):
                         core.message(identity,caid,0,1,tree_root),directory)) for identity,name in ((caid,'ca'),(cosigner,'cosigner'))]
     standalone=core.certificate(mtc_tbs,core.proof(0,1,[],sigs))
     landmark=core.certificate(mtc_tbs,core.proof(0,1,[]))
+    a2_landmark=a2_standalone=None
+    if a2_coverage_pair:
+        if not selection.name.startswith('ML-DSA-'):
+            raise ValueError('A2 coverage fixtures are restricted to ML-DSA profiles')
+        a2_tbs=core.mtc_tbs(certificate(original,'root'),caid,1)
+        a2_entry=core.entry(a2_tbs)
+        a2_root=core.root([a2_entry])
+        a2_sigs=[(identity,sign(openssl,selection,directory/(name+'-key.pem'),
+                 core.message(identity,caid,1,2,a2_root),directory))
+                 for identity,name in ((caid,'ca'),(cosigner,'cosigner'))]
+        a2_standalone=core.certificate(a2_tbs,core.proof(1,2,[],a2_sigs))
+        a2_landmark=core.certificate(a2_tbs,core.proof(1,2,[]))
+    # The pair server authenticates its Landmark candidate from an MTB2
+    # checkpoint. Keep this public bundle separate from the client's MTS1.
+    import config_formats as formats
+    timestamp=int(now.timestamp())
+    checkpoint_entries=[entry,core.entry(a2_tbs)] if a2_coverage_pair else [entry]
+    checkpoint_root=core.root(checkpoint_entries)
+    checkpoint_size=len(checkpoint_entries)
+    checkpoint_sigs=tuple((identity,sign(
+        openssl,selection,directory/(name+'-key.pem'),
+        core.message(identity,caid,0,checkpoint_size,checkpoint_root,timestamp,1),directory))
+        for identity,name in ((caid,'ca'),(cosigner,'cosigner')))
+    checkpoint=formats.MCP2Checkpoint(
+        checkpoint_size,timestamp,checkpoint_root,checkpoint_sigs,
+        tuple((start,end,core.root(checkpoint_entries[start:end]))
+              for start,end in core.cover(0,checkpoint_size)))
+    trust_bundle=formats.encode_mtb2(formats.MTB2Bundle(
+        formats.decode_mca2(authority),checkpoint,1))
+    if formats.decode_mtb2(trust_bundle).checkpoint.root_hash!=checkpoint_root:
+        raise ValueError('Generated Landmark trust bundle changed root')
     mts1=b'MTS1'+core.uint(1,2)+core.uint(1,2)+core.uint(0,6)+core.uint(1,6)+tree_root
     for kind,cert in (('mtc-standalone',standalone),('mtc-landmark',landmark)):
         folder=directory/kind;folder.mkdir()
         (folder/'server.pem').write_bytes(core.pem(cert))
         (folder/'server-key.pem').write_bytes((directory/'server-key.pem').read_bytes())
         (folder/'trusted-subtrees.mts1').write_bytes(mts1)
-    for name,data in (('root.der',root),('ca.der',ca),('authority.mca2',authority),('trusted-subtrees.mts1',mts1)):
+    if a2_coverage_pair:
+        for kind,cert in (('mtc-standalone-a2',a2_standalone),('mtc-landmark-a2',a2_landmark)):
+            folder=directory/kind;folder.mkdir()
+            (folder/'server.pem').write_bytes(core.pem(cert))
+            (folder/'server-key.pem').write_bytes((directory/'server-key.pem').read_bytes())
+    for name,data in (('root.der',root),('ca.der',ca),('authority.mca2',authority),
+                      ('trusted-subtrees.mts1',mts1),('trust.bin',trust_bundle)):
         (directory/name).write_bytes(data)
     (directory/'root.pem').write_bytes(core.pem(root));(directory/'ca.pem').write_bytes(core.pem(ca))
     manifest=dict(schema=1,signature_profile=selection.name,signature_id=selection.id,
                   roles=dict(root=selection.name,authority=selection.name,cosigner=selection.name,server=selection.name),
                   ca_id=caid,server_spki_sha256=sha(public['server']),valid_from=int(first.timestamp()),valid_until=int(last.timestamp()),
                   mtc_ids=credential_ids(caid),
-                  server_serial=1<<48,source_checkpoint_tree_size=1,source_checkpoint_root=tree_root.hex(),
+                  server_serial=1<<48,source_checkpoint_tree_size=checkpoint_size,source_checkpoint_root=checkpoint_root.hex(),
+                  server_pair_checkpoint_range='exact',
+                  server_checkpoint_timestamp=timestamp,
+                  fixture_variant='two-leaf-a2' if a2_coverage_pair else 'baseline',
+                  a2_server_serial=max_serial if a2_coverage_pair else None,
+                  a2_landmark_certificate_sha256=sha(a2_landmark) if a2_coverage_pair else None,
                   cases=cases,files={str(p.relative_to(directory)):sha(p.read_bytes()) for p in directory.rglob('*')
                                     if p.is_file() and p.suffix not in ('.tmp',) and '-key.pem' not in p.name})
     (directory/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
@@ -149,9 +192,11 @@ def public_header(output, profiles):
             data=(folder/name).read_bytes();array(prefix+'_'+suffix,data);parts.append('{'+prefix+'_'+suffix+',sizeof('+prefix+'_'+suffix+')}')
         digest=lambda data:'{'+','.join('0x%02x'%b for b in hashlib.sha256(data).digest())+'}'
         caid=bytes.fromhex(m['ca_id_binary'])
+        a2_pin=('{'+','.join('0x%02x'%b for b in bytes.fromhex(m['a2_landmark_certificate_sha256']))+'}'
+                if m.get('a2_landmark_certificate_sha256') else '{0}')
         rows.append('{'+str(m['signature_id'])+','+','.join(parts)+',{' +digest((folder/'root.der').read_bytes())+','+
                     digest((folder/'authority.mca2').read_bytes())+'},'+digest((folder/'trusted-subtrees.mts1').read_bytes())+','+
-                    '{'+','.join(str(b) for b in caid)+'},'+str(len(caid))+','+str(m['valid_from'])+'ULL,'+str(m['valid_until'])+'ULL}')
+                    '{'+','.join(str(b) for b in caid)+'},'+str(len(caid))+','+str(m['valid_from'])+'ULL,'+str(m['valid_until'])+'ULL,'+a2_pin+'}')
     lines += ['static const LabSignatureMaterial lab_signature_materials[] = {'+','.join(rows)+'};','#endif']
     output.write_text('\n'.join(lines)+'\n')
 
@@ -162,10 +207,16 @@ def main():
     parser.add_argument('--mt-source',type=Path,required=True,help='MT checkout providing src/mtc/core.py')
     parser.add_argument('--openssl',default='openssl')
     parser.add_argument('--container-image-id',help='runner image identity supplied by Docker coordination')
-    parser.add_argument('--signature',choices=['all']+[p.name for p in PROFILES],default='all')
+    parser.add_argument('--signature',choices=['all','ml-dsa']+[p.name for p in PROFILES],default='all')
+    parser.add_argument('--a2-coverage-pair',action='store_true',
+                        help='Generate isolated two-subtree A2 server pairs for selected ML-DSA profiles')
     args=parser.parse_args();os.umask(0o077)
     if args.output.exists():parser.error('Output already exists; use a fresh path to preserve credentials')
-    selected=PROFILES if args.signature=='all' else [profile(args.signature)]
+    selected=(PROFILES if args.signature=='all' else
+              [p for p in PROFILES if p.name.startswith('ML-DSA-')]
+              if args.signature=='ml-dsa' else [profile(args.signature)])
+    if args.a2_coverage_pair and not any(p.name.startswith('ML-DSA-') for p in selected):
+        parser.error('A2 coverage pair requires at least one ML-DSA profile')
     try:
         args.openssl=select_openssl(args.openssl,selected,fixed_toolchain=bool(args.container_image_id))
         aliases=resolve_key_algorithms(args.openssl,selected)
@@ -173,13 +224,17 @@ def main():
         parser.error(str(exc))
     encoder=args.mt_source/'src/mtc';sys.path.insert(0,str(encoder))
     import core
+    import config_formats
     if not str(Path(core.__file__).resolve()).startswith(str(encoder.resolve())+os.sep):parser.error('Unexpected MT encoder import')
+    if not str(Path(config_formats.__file__).resolve()).startswith(str(encoder.resolve())+os.sep):
+        parser.error('Unexpected MT configuration codec import')
     args.output.mkdir(parents=True,mode=0o700)
     folders=[]
     for selection in selected:
         folder=args.output/('profile-%02d'%selection.id)
         print('Preparing '+selection.name+' [OpenSSL key: '+aliases[selection.name]+']',flush=True)
-        m=build_one(args.openssl,selection,folder,core,aliases[selection.name])
+        m=build_one(args.openssl,selection,folder,core,aliases[selection.name],
+                    args.a2_coverage_pair and selection.name.startswith('ML-DSA-'))
         m['ca_id_binary']=core.relid(m['ca_id']).hex()
         (folder/'manifest.json').write_text(json.dumps(m,indent=2)+'\n');folders.append(folder)
     header=args.output/'signature_fixture_profiles.h';public_header(header,folders)
@@ -187,9 +242,12 @@ def main():
                openssl_version=command(args.openssl,'version','-a').decode(),encoder_sha256=sha((encoder/'core.py').read_bytes()),
                encoder_identifier_sha256=sha((encoder/'trust_anchor_ids.py').read_bytes()),
                generation_backend='docker' if args.container_image_id else 'explicit-standalone',
+               generator_sha256=sha(Path(__file__).read_bytes()),
                container_image_id=args.container_image_id,
                openssl_key_algorithms=aliases,
                hardware_validated=False)
+    index['fixture_variant']=('all-with-ml-dsa-a2' if args.a2_coverage_pair and args.signature=='all' else
+                              'two-leaf-a2' if args.a2_coverage_pair else 'baseline')
     (args.output/'manifest.json').write_text(json.dumps(index,indent=2)+'\n')
     print('Public firmware header: '+str(header))
     print('The host launcher installs this public header automatically. Rebuild and flash once.')

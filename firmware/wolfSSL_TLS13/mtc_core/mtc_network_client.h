@@ -13,6 +13,7 @@ typedef struct {
     size_t expected_dns_len;
     MtcNetworkGroup group;
     uint32_t phase_timeout_ms;
+    const uint8_t *a2_expected_certificate_sha256;
 } MtcNetworkConfig;
 
 #define MTC_NETWORK_ERR_ARGUMENT (-15001)
@@ -28,6 +29,11 @@ typedef struct {
 extern volatile uint32_t mtc_net_profile; /* 1 standalone, 2 landmark */
 extern volatile uint32_t mtc_net_group_profile; /* 1 P-256, 2 hybrid */
 extern volatile int mtc_net_landmark_store_result;
+/* 1 only when an explicitly absent local Landmark store selected Standalone
+ * before ClientHello; it does not indicate a TLS retry or verification error. */
+extern volatile uint32_t mtc_net_landmark_unavailable;
+extern volatile uint32_t mtc_net_standalone_available, mtc_net_retry_count;
+extern volatile int mtc_net_first_result;
 extern volatile uint32_t mtc_net_done, mtc_net_passed, mtc_net_stage, mtc_net_failure_stage;
 extern volatile uint32_t mtc_net_handshake_ok, mtc_net_credential_ok, mtc_net_application_ok;
 extern volatile uint32_t mtc_net_group_ok, mtc_net_close_ok, mtc_net_cleanup_ok;
@@ -51,9 +57,29 @@ extern char mtc_net_version[24], mtc_net_cipher[80], mtc_net_curve[48];
  * after bootstrap are cooperative; they do not preempt crypto or native calls.
  * No UART printf, historical clock fallback, verification bypass. Inclusive HAL-tick wall metrics only. */
 int mtc_network_run(UART_HandleTypeDef *uart, const MtcNetworkConfig *config);
+int mtc_network_run_landmark_unavailable(UART_HandleTypeDef *uart,
+    const MtcNetworkConfig *config);
+int mtc_network_run_local_landmark_expired(UART_HandleTypeDef *uart,
+    const MtcNetworkConfig *config, const MtcLandmarkProvision *provision,
+    const uint8_t *mts1, size_t mts1_len);
+int mtc_network_run_local_landmark_corrupted(UART_HandleTypeDef *uart,
+    const MtcNetworkConfig *config, const MtcLandmarkProvision *provision,
+    const uint8_t *mts1, size_t mts1_len);
 int mtc_network_fixture_run(UART_HandleTypeDef *uart, MtcNetworkGroup group);
+int mtc_network_landmark_unavailable_fixture_run(UART_HandleTypeDef *uart,
+    MtcNetworkGroup group);
+int mtc_network_local_landmark_expired_fixture_run(UART_HandleTypeDef *uart,
+    MtcNetworkGroup group);
+int mtc_network_local_landmark_corrupted_fixture_run(UART_HandleTypeDef *uart,
+    MtcNetworkGroup group);
 /* Landmark requires caller-provisioned, immutable MTS1 and metadata. The
  * live clock and pinned digest are checked before ClientHello. */
+int mtc_network_run_reconnect(UART_HandleTypeDef *uart,const MtcNetworkConfig *config,
+    const MtcLandmarkProvision *provision,const uint8_t *mts1,size_t mts1_len);
+int mtc_network_reconnect_fixture_run(UART_HandleTypeDef *uart,MtcNetworkGroup group);
+int mtc_network_run_coverage_reconnect(UART_HandleTypeDef *uart,const MtcNetworkConfig *config,
+    const MtcLandmarkProvision *provision,const uint8_t *mts1,size_t mts1_len);
+int mtc_network_coverage_reconnect_fixture_run(UART_HandleTypeDef *uart,MtcNetworkGroup group);
 int mtc_network_run_landmark(UART_HandleTypeDef *uart,const MtcNetworkConfig *config,
     const MtcLandmarkProvision *provision,const uint8_t *mts1,size_t mts1_len);
 int mtc_network_landmark_fixture_run(UART_HandleTypeDef *uart,MtcNetworkGroup group);

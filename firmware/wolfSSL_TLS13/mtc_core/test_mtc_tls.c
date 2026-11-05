@@ -9,8 +9,8 @@
 #include "test_mtc_credential.h"
 #include "mtc_tls_vectors.h"
 #include <string.h>
-#define ADAPTER_CASES 19u
-#define ADAPTER_CHECKS 316u
+#define ADAPTER_CASES 20u
+#define ADAPTER_CHECKS 334u
 volatile uint32_t mtc_tls_done=0,mtc_tls_passed=0,mtc_tls_checks=0,mtc_tls_failures=0;
 volatile uint32_t mtc_tls_expected_checks=ADAPTER_CHECKS,mtc_tls_case=0;
 volatile uint32_t mtc_tls_first_failure=0,mtc_tls_failure_case=0;
@@ -81,7 +81,7 @@ int test_mtc_tls_run(void)
     ret=wolfSSL_CTX_set_cipher_list(ctx,"TLS13-AES128-GCM-SHA256");check(ret,WOLFSSL_SUCCESS);
     config.authority=&authority;config.policy=&policy;config.clock=offline_clock;config.clock_argument=NULL;
     for(i=0;i<ADAPTER_CASES;++i){
-        int positive=i==0,ee_negative=i>=14;
+        int positive=i==0||i==19,ee_negative=i>=14&&i<=18;
         mtc_tls_case=i;test_now=MTC_TLS_TEST_EPOCH;
         config.expected_dns=i==11?"wrong.example.com":"server.mtc.example.com";
         config.expected_dns_len=strlen(config.expected_dns);
@@ -111,6 +111,15 @@ int test_mtc_tls_run(void)
         if(i==16)ee_size=0;
         if(i==17)--ee_size;
         if(i==18){check(mtc_tls_unbind(ssl),0);check(mtc_tls_bind(ssl,&config),0);}
+        if(i==19){
+            static const byte landmark_id[]={0x81,0xfd,0x59,0x65,1,1,1};
+            word32 old_list=get16(ee+4),extra=1u+sizeof(landmark_id);
+            memmove(ee+6u+extra,ee+6u,old_list);
+            ee[6]=(byte)sizeof(landmark_id);
+            memcpy(ee+7,landmark_id,sizeof(landmark_id));
+            put16(ee+4,old_list+extra);put16(ee+2,old_list+extra+2u);
+            ee_size=(word16)(ee_size+extra);
+        }
         ret=TLSX_Parse(ssl,ee,ee_size,encrypted_extensions,NULL);check(ret==0,!ee_negative);
         ret=mtc_tls_process_peer_certs(ssl,message,&index,body_size);
         check(ret==0,positive);check(index==5u+(positive?body_size:0u),1);

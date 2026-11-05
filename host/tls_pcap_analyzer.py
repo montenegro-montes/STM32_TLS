@@ -211,7 +211,39 @@ def target_trace_intervals(record):
     if not record or not record.get('client_verdict'):
         return None
     report = record['client_verdict']
-    points = {item['event']: item for item in report.get('points', [])}
+    points = {}
+    repeats = {}
+    for item in report.get('points', []):
+        name = item['event']
+        if name in points:
+            if report.get('mode') in (17,18) and name in (
+                    ('time_ready', 'authority_begin', 'authority_end', 'connect_begin',
+                     'local_free_begin','local_free_end') +
+                    (('cert_begin','mtc_parse_begin','mtc_parse_end') if report.get('mode')==18 else ())):
+                repeats[name] = item
+            else:
+                return {'trace_complete': False, 'intervals': {},
+                        'boundary': 'Ambiguous repeated target event'}
+        else:
+            points[name] = item
+    retry_repeats={'time_ready', 'authority_begin', 'authority_end', 'connect_begin',
+                   'local_free_begin','local_free_end'}
+    if report.get('mode')==18:
+        retry_repeats |= {'cert_begin','mtc_parse_begin','mtc_parse_end'}
+    if report.get('mode') in (17,18) and set(repeats) == retry_repeats:
+        points['authority_retry_begin'] = repeats['authority_begin']
+        points['authority_retry_end'] = repeats['authority_end']
+        points['initial_local_free_begin']=points['local_free_begin']
+        points['initial_local_free_end']=points['local_free_end']
+        points['local_free_begin']=repeats['local_free_begin']
+        points['local_free_end']=repeats['local_free_end']
+        if report.get('mode')==18:
+            points['initial_cert_begin']=points['cert_begin']
+            points['cert_begin']=repeats['cert_begin']
+            points['initial_mtc_parse_begin']=points['mtc_parse_begin']
+            points['initial_mtc_parse_end']=points['mtc_parse_end']
+            points['mtc_parse_begin']=repeats['mtc_parse_begin']
+            points['mtc_parse_end']=repeats['mtc_parse_end']
     pairs = {
         'ca_load': ('ca_load_begin', 'ca_load_end'),
         'authority_load': ('authority_begin', 'authority_end'),
@@ -227,6 +259,11 @@ def target_trace_intervals(record):
         'application_inclusive': ('checks_end', 'application_end'),
         'cleanup_inclusive': ('application_end', 'run_end'),
     }
+    if report.get('mode') in (17,18) and set(repeats) == retry_repeats:
+        pairs['authority_load_retry'] = ('authority_retry_begin', 'authority_retry_end')
+        if report.get('mode')==18:
+            pairs['initial_mtc_parse_policy_inclusive']=('initial_mtc_parse_begin','initial_mtc_parse_end')
+            pairs['initial_landmark_proof']=('landmark_proof_begin','landmark_proof_end')
     intervals = {}
     from phase_energy import PHASES
     for name in ('negotiated_parameters_and_authentication_checks','application_send_1000',
@@ -255,16 +292,16 @@ def target_trace_intervals(record):
             'boundary': 'STM32 UART self-reported inclusive phase markers; nested intervals must not be added'}
 
 
-def certificate_metadata(der):
+def certificate_metadata(der, image):
     """Read public X.509 fields; an MTC credential may not be X.509 DER."""
-    openssl = shutil.which('openssl')
-    if not der or not openssl:
-        return {'format': 'unavailable', 'reason': 'No certificate bytes or OpenSSL CLI'}
-    command = [openssl, 'x509', '-inform', 'DER', '-noout', '-text',
+    if not der:
+        return {'format': 'unavailable', 'reason': 'No certificate bytes'}
+    command = ['x509', '-inform', 'DER', '-noout', '-text',
                '-subject', '-issuer', '-serial', '-dates', '-nameopt', 'RFC2253']
     try:
-        run = subprocess.run(command, input=der, capture_output=True, timeout=20)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        from analysis_openssl import public_openssl
+        run = public_openssl(image, tuple(command), der)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return {'format': 'unavailable', 'reason': str(exc)}
     if run.returncode:
         return {'format': 'non-X.509 or undecodable',
@@ -290,28 +327,27 @@ def certificate_metadata(der):
 
 def lab_ca_trust(der, manifest, intermediates=()):
     """Verify the leaf against the pinned laboratory CA, ignoring time/name."""
-    openssl = shutil.which('openssl')
+    from analysis_openssl import public_openssl
+    image = manifest['_analysis_image']
     ca = Path(manifest.get('_ca_path', ROOT / 'host/certs/ca.pem'))
-    if not openssl or not ca.is_file() or not der:
-        return {'status': 'unavailable', 'reason': 'OpenSSL, CA or leaf unavailable'}
-    ca_der = subprocess.run([openssl, 'x509', '-in', str(ca), '-outform', 'DER'],
-                            capture_output=True, timeout=20)
-    if ca_der.returncode or hashlib.sha256(ca_der.stdout).hexdigest() != manifest['trusted_ca_sha256']:
-        return {'status': 'pin_mismatch', 'reason': 'Local CA does not match fixture manifest pin'}
-    pem = b'-----BEGIN CERTIFICATE-----\n' + base64.encodebytes(der) + b'-----END CERTIFICATE-----\n'
-    with tempfile.TemporaryDirectory(prefix='stm32-cert-') as directory:
-        leaf = Path(directory) / 'leaf.pem'
-        leaf.write_bytes(pem)
-        extra=[]
-        if intermediates:
-            chain=Path(directory)/'intermediates.pem'
-            chain.write_bytes(b''.join(b'-----BEGIN CERTIFICATE-----\n'+base64.encodebytes(cert)+
-                                       b'-----END CERTIFICATE-----\n' for cert in intermediates))
-            extra=['-untrusted',str(chain)]
-        checked = subprocess.run([openssl, 'verify', '-CAfile', str(ca),
-                                  '-no-CApath', '-no_check_time', '-purpose', 'sslserver',*extra,str(leaf)],
-                                 capture_output=True, timeout=20)
-    return {'status': 'trusted_by_lab_ca' if checked.returncode == 0 else 'not_trusted_by_lab_ca',
+    if not ca.is_file() or not der:
+        return {'status': 'unavailable', 'reason': 'Pinned CA or leaf unavailable'}
+    try:
+        ca_bytes = ca.read_bytes()
+        ca_der = public_openssl(image, ('x509', '-outform', 'DER'), ca_bytes)
+        if ca_der.returncode:
+            return {'status': 'unavailable', 'reason': ca_der.stderr.decode(errors='replace')[-2000:]}
+        if hashlib.sha256(ca_der.stdout).hexdigest() != manifest['trusted_ca_sha256']:
+            return {'status': 'pin_mismatch', 'reason': 'CA does not match fixture manifest pin'}
+        checked = public_openssl(image, ('verify',), der, ca_bytes, tuple(intermediates))
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return {'status': 'unavailable', 'reason': str(exc)}
+    diagnostic = checked.stderr.decode(errors='replace').strip()[-2000:]
+    unsupported = any(token in diagnostic.lower() for token in
+                      ('unsupported', 'unknown option', 'unknown signature', 'unable to fetch'))
+    status = ('trusted_by_lab_ca' if checked.returncode == 0 else
+              'unavailable' if unsupported else 'not_trusted_by_lab_ca')
+    return {'status': status, 'openssl_path': '/opt/mtc/openssl.sh', 'docker_image': image, 'reason': diagnostic,
             'boundary': 'OpenSSL chain/signature/path check with time and hostname omitted'}
 
 
@@ -347,13 +383,14 @@ def resolve_record(pcap, explicit):
     return json.loads(path.read_text()) if path else None
 
 
-def parse_rows(rows, randoms):
+def parse_rows(rows, randoms, target_stream=None):
     hellos = []
     for row in rows:
         types = row['tls.handshake.type'].split(',')
         if '1' in types:
             hellos.append(row)
-    matched = [row for row in hellos if row['tls.handshake.random'].lower() in randoms]
+    matched = [row for row in hellos if row['tls.handshake.random'].lower() in randoms and
+               (target_stream is None or row['tcp.stream'] == target_stream)]
     if len(matched) != 1:
         raise ValueError('ClientHello random does not identify exactly one TLS stream in the key log')
     stream = matched[0]['tcp.stream']
@@ -378,7 +415,50 @@ def analyze_rows(rows, randoms, case, group, scenario, manifest, record):
     checks = []
     def check(name, ok, detail):
         checks.append({'name': name, 'status': 'PASS' if ok else 'FAIL', 'detail': detail})
-    selected, hello, stream = parse_rows(rows, randoms)
+    reconnect = case in ('mtc-reconnect','mtc-coverage-reconnect')
+    first_selected = first_stream = None
+    if reconnect:
+        hellos = [row for row in rows if '1' in row['tls.handshake.type'].split(',')]
+        if (len(hellos) != 2 or not all(row['tcp.stream'] for row in hellos) or
+                hellos[0]['tcp.stream'] == hellos[1]['tcp.stream'] or
+                hellos[0]['tcp.dstport'] != hellos[1]['tcp.dstport'] or
+                hellos[0]['tcp.srcport'] == hellos[1]['tcp.srcport'] or
+                not re.fullmatch('[0-9a-fA-F]{64}', hellos[0]['tls.handshake.random']) or
+                hellos[1]['tls.handshake.random'].lower() not in randoms):
+            raise ValueError('Reconnect requires two distinct ordered ClientHello TCP sessions')
+        first_stream = hellos[0]['tcp.stream']
+        first_selected, _, _ = parse_rows(rows,
+            randoms | {hellos[0]['tls.handshake.random'].lower()}, first_stream)
+        selected, hello, stream = parse_rows(rows, randoms, hellos[1]['tcp.stream'])
+        first_server_types = [kind for row in first_selected if row['direction'] == 'server'
+                              for kind in row['tls.handshake.type'].split(',') if kind]
+        first_client_types = [kind for row in first_selected if row['direction'] == 'client'
+                              for kind in row['tls.handshake.type'].split(',') if kind]
+        first_hellos = [row for row in first_selected if row['direction'] == 'server'
+                        and '2' in row['tls.handshake.type'].split(',')]
+        check('First negotiated key share and TLS 1.3 cipher',
+              len(first_hellos) == 1 and
+              str(GROUPS[group]) in first_hellos[0]['tls.handshake.extensions_key_share_group'].split(',') and
+              first_hellos[0]['tls.handshake.ciphersuite'] == '0x1301',
+              str([(row['tls.handshake.extensions_key_share_group'],
+                    row['tls.handshake.ciphersuite']) for row in first_hellos]))
+        check('First connection reaches encrypted extensions before abort',
+              '2' in first_server_types and '8' in first_server_types and
+              '20' not in first_client_types and
+              not any(row['data.data'] for row in first_selected),
+              'server=' + ','.join(first_server_types) + '; client=' + ','.join(first_client_types))
+        if case == 'mtc-coverage-reconnect':
+            first_certs=[value for row in first_selected if row['direction']=='server'
+                         for value in row['tls.handshake.certificate'].split(',') if value]
+            try:
+                first_hashes=[hashlib.sha256(bytes.fromhex(value.replace(':',''))).hexdigest()
+                              for value in first_certs]
+            except ValueError:
+                first_hashes=[]
+            check('First Landmark certificate is the pinned out-of-subtree A2 leaf',
+                  first_hashes==[manifest['a2_landmark_certificate_sha256']],str(first_hashes))
+    else:
+        selected, hello, stream = parse_rows(rows, randoms)
     check('ClientHello SNI', hello['tls.handshake.extensions_server_name'] ==
           ('stm32-lab.local' if case == 'x509' else manifest['expected_dns']),
           hello['tls.handshake.extensions_server_name'])
@@ -469,28 +549,93 @@ def analyze_rows(rows, randoms, case, group, scenario, manifest, record):
               record.get('attempt_id') == Path(pcap_record.get('path', '')).stem,
               str(record.get('attempt_id')))
         verdict = record.get('client_verdict')
-        expected_mode = (2 if group == 'P-256' else 3) if case == 'x509' else (9 if case == 'mtc-standalone' else 13)
+        expected_mode = ((2 if group == 'P-256' else 3) if case == 'x509' else
+                         {'mtc-standalone': 9, 'mtc-landmark': 13,
+                          'mtc-landmark-unavailable': 16, 'mtc-reconnect': 17,
+                          'mtc-coverage-reconnect': 18,
+                          'mtc-landmark-expired': 19,
+                          'mtc-landmark-corrupted': 20}[case])
         check('Matching STM32 UART verdict', bool(verdict and verdict.get('passed') is True and
               verdict.get('result') == 0 and verdict.get('mode') == expected_mode and
               verdict.get('group') == {'P-256': 1, 'SecP256r1MLKEM768': 2, 'X25519MLKEM768': 3}[group] and
               verdict.get('scenario') == (CASES[scenario] if case == 'x509' and group == 'P-256' else 255)),
               'mode/group/scenario/result/passed: ' +
               (str(tuple(verdict.get(k) for k in ('mode', 'group', 'scenario', 'result', 'passed'))) if verdict else 'missing'))
+        if case in ('mtc-landmark-expired', 'mtc-landmark-corrupted'):
+            expected_local_result = -15206 if case == 'mtc-landmark-expired' else -15204
+            check('Local Landmark rejected before Standalone TLS',
+                  bool(verdict and verdict.get('local_landmark_result') == expected_local_result and
+                       record and record.get('target_trace_complete') is True),
+                  'local import result: ' + str(verdict.get('local_landmark_result') if verdict else None))
         if case != 'x509':
             check('STM32 MTC credential and native TLS checks',
                   bool(verdict and verdict.get('check_mask') == 1023 and
                        verdict.get('mtc_serial') == manifest['server_serial'] and
-                       verdict.get('mtc_signer_mask') == (3 if case == 'mtc-standalone' else 0)),
+                       verdict.get('mtc_signer_mask') ==
+                       (3 if case in ('mtc-standalone', 'mtc-landmark-unavailable', 'mtc-reconnect',
+                                      'mtc-coverage-reconnect', 'mtc-landmark-expired',
+                                      'mtc-landmark-corrupted') else 0)),
                   'self-reported check mask/serial/signers: ' +
                   (str(tuple(verdict.get(k) for k in ('check_mask', 'mtc_serial', 'mtc_signer_mask'))) if verdict else 'missing'))
         audit = pcap_record.get('byte_audit', {})
+        if reconnect:
+            retries = [event for event in record.get('bridge_events', [])
+                       if event.get('event') == 'retry_rearmed']
+            intents = [event for event in record.get('bridge_events', [])
+                       if event.get('event') == 'retry_intent']
+            acks = [event for event in record.get('bridge_events', [])
+                    if event.get('event') == 'retry_ack_sent']
+            report_boot = verdict.get('boot_id') if verdict else None
+            check('Exactly one authorized fresh retry and complete target trace',
+                  len(intents) == len(acks) == len(retries) == 1 and
+                  intents[0].get('reason') == ('pinned_a2_coverage' if case=='mtc-coverage-reconnect'
+                                               else 'trust_anchor_selection_mismatch') and
+                  intents[0].get('boot_id') == record.get('confirmed_boot_id') and
+                  acks[0].get('boot_id') == record.get('confirmed_boot_id') and
+                  acks[0].get('session_id') == intents[0].get('session_id') and
+                  retries[0].get('previous_boot_id') == record.get('confirmed_boot_id') and
+                  retries[0].get('next_boot_id') == record.get('retry_boot_id') == report_boot and
+                  record.get('confirmed_boot_id') != report_boot and
+                  record.get('target_trace_complete') is True,
+                  'retry_intents=' + str(len(intents)) + '; retry_acks=' + str(len(acks)) +
+                  '; retry_events=' + str(len(retries)) + '; trace=' +
+                  str(record.get('target_trace_complete')))
         check('Capture complete against bridge bytes',
-              pcap_record.get('complete') is True and audit.get('status') == 'matched' and
-              str(audit.get('tcp_stream')) == stream,
-              'complete/audit/stream: ' +
-              str((pcap_record.get('complete'), audit.get('status'), audit.get('tcp_stream'))))
-    return {'tcp_stream': stream, 'checks': checks, 'alerts': alerts,
-            'packets': packet_statistics(selected),
+              pcap_record.get('complete') is True and
+              audit.get('status') in (('matched', 'matched_with_aborted_tail')
+                                      if reconnect else ('matched',)) and
+              (set(map(str, audit.get('tcp_streams', []))) == {first_stream, stream}
+               if reconnect else str(audit.get('tcp_stream')) == stream),
+              'complete/audit/streams: ' +
+              str((pcap_record.get('complete'), audit.get('status'),
+                   audit.get('tcp_streams') if reconnect else audit.get('tcp_stream'))))
+    packets = packet_statistics(selected)
+    timing = handshake_timing(selected)
+    reconnect_detail = None
+    if reconnect:
+        first_packets = packet_statistics(first_selected)
+        successful_packets = packets
+        packets = {direction: {field: first_packets[direction][field] +
+                              successful_packets[direction][field]
+                              for field in successful_packets[direction]}
+                   for direction in successful_packets}
+        first_timing = handshake_timing(first_selected)
+        start_point = first_timing['milestones']['client_hello']
+        end_point = timing['milestones']['client_finished']
+        reconnect_elapsed_ns = (end_point['epoch_ns'] - start_point['epoch_ns']
+                                if start_point and end_point else None)
+        check('Retry follows the first ClientHello in capture time',
+              reconnect_elapsed_ns is not None and reconnect_elapsed_ns > 0,
+              str(reconnect_elapsed_ns))
+        reconnect_detail = {'first_tcp_stream': first_stream,
+            'successful_tcp_stream': stream, 'first_packets': first_packets,
+            'successful_packets': successful_packets,
+            'first_timing': first_timing,
+            'first_handshake_messages': handshake_sizes(first_selected),
+            'client_hello_to_successful_finished_ns': reconnect_elapsed_ns,
+            'scope': 'Two TCP streams; packet totals sum per-stream unique sequence spaces'}
+    result = {'tcp_stream': stream, 'checks': checks, 'alerts': alerts,
+            'packets': packets,
             'handshake_messages': handshake_sizes(selected),
             'certificate': {'count': len(certificate_sizes),
                             'leaf_der_bytes': certificate_sizes[0] if certificate_sizes else None,
@@ -500,11 +645,14 @@ def analyze_rows(rows, randoms, case, group, scenario, manifest, record):
                              if r['direction'] == 'server' and
                              '15' in r['tls.handshake.type'].split(',') and
                              r['tls.handshake.sig_hash_alg']]},
-            'timing': handshake_timing(selected),
+            'timing': timing,
             'target_timing': target_trace_intervals(record),
             'record_linked': bool(record), 'client_verdict_source':
             'STM32 UART self-report' if record else 'unavailable',
             'scope': 'host loopback TCP after UART bridge; no physical UART or energy capture'}
+    if reconnect:
+        result['reconnect'] = reconnect_detail
+    return result
 
 
 def main(argv=None, *, return_result=False):
@@ -512,9 +660,16 @@ def main(argv=None, *, return_result=False):
     parser.add_argument('pcap', type=Path, nargs='?')
     parser.add_argument('keylog', type=Path, nargs='?')
     parser.add_argument('--campaign-dir', type=Path, help='analyze all campaign PCAPs below this folder')
+    parser.add_argument('--matrix', nargs='?', const='latest', metavar='CHECKPOINT',
+                        help='analyze all 48 campaigns in a completed full-and-special matrix; '
+                             'omit CHECKPOINT to select the newest one')
+    parser.add_argument('--output-dir', type=Path,
+                        help='new directory for matrix CSV reports (default: unique directory under artifacts/analysis)')
     parser.add_argument('--csv', '--csv-base', dest='csv', type=Path,
-                        help='base path for separate captures and statistics CSV files')
-    parser.add_argument('--case', choices=('x509', 'mtc-standalone', 'mtc-landmark'))
+                        help='optional output base; default: unique report under artifacts/analysis')
+    parser.add_argument('--case', choices=('x509', 'mtc-standalone', 'mtc-landmark',
+                                           'mtc-landmark-unavailable', 'mtc-reconnect', 'mtc-coverage-reconnect',
+                                           'mtc-landmark-expired', 'mtc-landmark-corrupted'))
     parser.add_argument('--group', choices=tuple(GROUPS))
     parser.add_argument('--scenario', choices=tuple(CASES))
     parser.add_argument('--record', type=Path)
@@ -524,6 +679,14 @@ def main(argv=None, *, return_result=False):
     parser.add_argument('--power-dir', type=Path,
                         help='relocated directory containing capture.json and matching power files')
     args = parser.parse_args(argv)
+    if args.matrix is not None:
+        if (args.campaign_dir or args.pcap or args.keylog or args.csv or args.json or
+                args.record or args.power_dir or args.case or args.group or args.scenario):
+            parser.error('--matrix cannot be combined with individual PCAP/campaign options or --csv')
+        from matrix_analysis import analyze_matrix
+        return analyze_matrix(args.matrix, main, args.fixtures, args.output_dir)
+    if args.output_dir is not None:
+        parser.error('--output-dir requires --matrix')
     if args.campaign_dir:
         if (args.pcap or args.keylog or args.json or args.record or
                 args.power_dir or args.case or args.group or args.scenario):
@@ -550,7 +713,9 @@ def main(argv=None, *, return_result=False):
         case = args.case or option(command, '--case')
         group = args.group or option(command, '--group')
         scenario = args.scenario or option(command, '--scenario')
-        if case not in ('x509', 'mtc-standalone', 'mtc-landmark') or group not in GROUPS or scenario not in CASES:
+        if case not in ('x509', 'mtc-standalone', 'mtc-landmark',
+                        'mtc-landmark-unavailable', 'mtc-reconnect', 'mtc-coverage-reconnect',
+                        'mtc-landmark-expired', 'mtc-landmark-corrupted') or group not in GROUPS or scenario not in CASES:
             raise ValueError('Specify --case, --group and --scenario or supply a matching host record')
         if case != 'x509' and scenario != 'valid':
             raise ValueError('MTC negative scenarios are not installed')
@@ -562,37 +727,66 @@ def main(argv=None, *, return_result=False):
                 option(command, '--signature') not in (None, 'P-256/SHA-256')):
             from signature_fixtures import analysis_fixture
             signature_manifest = analysis_fixture(record, fixtures, case)
+        if case in ('mtc-landmark-unavailable', 'mtc-reconnect', 'mtc-coverage-reconnect',
+                    'mtc-landmark-expired', 'mtc-landmark-corrupted'):
+            if (group != 'X25519MLKEM768' or not signature_manifest or
+                    not (record or {}).get('signature_preparation', {}).get('mtc_server_pair')):
+                raise ValueError('MTC server-pair analysis requires the pinned signature bundle and X25519MLKEM768')
+            if ((record or {}).get('signature_preparation', {}).get('mtc_pair_trust_sha256') !=
+                    signature_manifest['files'].get('trust.bin')):
+                raise ValueError('Landmark server trust differs from the prepared signature bundle')
+            if case=='mtc-coverage-reconnect' and (
+                    signature_manifest.get('fixture_variant')!='two-leaf-a2' or
+                    signature_manifest.get('source_checkpoint_tree_size')!=2 or
+                    not signature_manifest.get('a2_landmark_certificate_sha256')):
+                raise ValueError('A2 requires the pinned two-leaf credential bundle')
         if case == 'x509':
             if not fixtures:
                 raise ValueError('X.509 fixture suite required via --fixtures or host record')
             manifest = json.loads((fixtures / 'verification_certs/manifest.json').read_text())
             declared_depth=(record or {}).get('signature_preparation',{}).get('x509_depth')
+            manifest['_signature_profile'] = option(command, '--signature') or (record or {}).get('signature_profile')
             if declared_depth is not None:manifest['x509_depth']=declared_depth
             manifest['_omit_intermediate']=int(option(command,'--x509-omit-intermediate')) if option(command,'--x509-omit-intermediate') else None
             if signature_manifest:
                 manifest['_ca_path'] = str(fixtures / 'verification_certs/root-ca.pem')
         else:
-            directory = 'mtc_network' if case == 'mtc-standalone' else 'mtc_network_landmark'
+            directory = ('mtc_network' if case in ('mtc-standalone', 'mtc-landmark-unavailable', 'mtc-reconnect',
+                                                  'mtc-coverage-reconnect', 'mtc-landmark-expired', 'mtc-landmark-corrupted')
+                         else 'mtc_network_landmark')
             manifest = json.loads((ROOT / 'host' / directory / 'manifest.json').read_text())
             if signature_manifest:
                 import ssl
-                server_der = ssl.PEM_cert_to_DER_cert((fixtures/'server.pem').read_text())
+                server_file = ('mtc-standalone-a2/server.pem' if case=='mtc-coverage-reconnect' else
+                               'mtc-standalone/server.pem' if case in ('mtc-landmark-unavailable', 'mtc-reconnect',
+                                                                        'mtc-landmark-expired', 'mtc-landmark-corrupted')
+                               else 'server.pem')
+                server_der = ssl.PEM_cert_to_DER_cert((fixtures/server_file).read_text())
                 manifest = dict(signature_manifest,
                     expected_dns='server.mtc.example.com',
                     server_certificate_sha256_der=hashlib.sha256(server_der).hexdigest(),
-                    server_credential_id=signature_manifest['mtc_ids'][case],
+                    server_credential_id=signature_manifest['mtc_ids'][
+                        'mtc-standalone' if case in ('mtc-landmark-unavailable', 'mtc-reconnect', 'mtc-coverage-reconnect',
+                                                    'mtc-landmark-expired', 'mtc-landmark-corrupted') else case],
+                    server_serial=(signature_manifest['a2_server_serial'] if case=='mtc-coverage-reconnect'
+                                   else signature_manifest['server_serial']),
                     authority_pin_sha256=signature_manifest['files']['authority.mca2'],
                     root_pin_sha256=signature_manifest['files']['root.der'],
                     mts1_sha256=signature_manifest['files']['trusted-subtrees.mts1'])
         randoms, labels = keylog_randoms(args.keylog)
         rows = extract(args.pcap, args.keylog)
         result = analyze_rows(rows, randoms, case, group, scenario, manifest, record)
-        selected, _, _ = parse_rows(rows, randoms)
+        selected, _, _ = parse_rows(rows, randoms, result.get('tcp_stream') if case in ('mtc-reconnect','mtc-coverage-reconnect') else None)
         entries = [value for row in selected if row['direction'] == 'server'
                    for value in row['tls.handshake.certificate'].split(',') if value]
         leaf_der = bytes.fromhex(entries[0].replace(':', '')) if entries else None
-        result['certificate']['identity'] = certificate_metadata(leaf_der)
+        image = ((record or {}).get('signature_preparation') or {}).get('image_id')
+        image = image or option(command, '--image') or 'mt-tls-lab:local'
+        manifest['_analysis_image'] = image
+        result['certificate']['identity'] = certificate_metadata(leaf_der, image)
         verdict = record.get('client_verdict') if record else None
+        if case in ('mtc-landmark-expired', 'mtc-landmark-corrupted'):
+            result['local_landmark_result_code'] = (verdict or {}).get('local_landmark_result')
         result['certificate']['tls_certificate_verify'] = {
             'signing_key_role': ('server leaf certificate public key' if case == 'x509'
                                  else 'server public key from authenticated MTC credential'),
@@ -607,7 +801,8 @@ def main(argv=None, *, return_result=False):
             expected_trust = 'not_trusted_by_lab_ca' if scenario == 'wrong-ca' or manifest.get('_omit_intermediate') else 'trusted_by_lab_ca'
             result['checks'].append({'name': 'Issuer trust matches X.509 scenario',
                                      'status': 'PASS' if trust['status'] == expected_trust else 'FAIL',
-                                     'detail': trust['status'] + '; time and hostname checked by STM32'})
+                                     'detail': trust['status'] + '; time and hostname checked by STM32' +
+                                               ('; '+trust['reason'] if trust.get('reason') else '')})
         else:
             result['certificate']['mtc'] = {
                 'credential_id_expected': manifest['server_credential_id'],
@@ -634,6 +829,32 @@ def main(argv=None, *, return_result=False):
                       x509_depth=int(option(command,'--x509-depth')) if case=='x509' and option(command,'--x509-depth') else None,
                       keylog_labels=sorted(labels),
                       keylog_random_count=len(randoms))
+        failed = any(c['status'] == 'FAIL' for c in result['checks'])
+        if case in ('mtc-reconnect','mtc-coverage-reconnect'):
+            from mtc_reconnect_wire import inspect_capture
+            import ssl
+            try:
+                expected_wire = {
+                    'standalone_id': signature_manifest['mtc_ids']['mtc-standalone'],
+                    'landmark_id': signature_manifest['mtc_ids']['mtc-landmark'],
+                    'coverage': case=='mtc-coverage-reconnect',
+                }
+                for mode in ('standalone', 'landmark'):
+                    suffix='-a2' if case=='mtc-coverage-reconnect' else ''
+                    pem = (fixtures / ('mtc-' + mode + suffix) / 'server.pem').read_text()
+                    der = ssl.PEM_cert_to_DER_cert(pem)
+                    expected_wire[mode + '_der_sha256'] = hashlib.sha256(der).hexdigest()
+                wire = inspect_capture(args.pcap, args.keylog,
+                    result['reconnect']['first_tcp_stream'], result['tcp_stream'], expected_wire)
+                result['reconnect']['trust_anchor_wire'] = wire
+                result['reconnect']['trust_anchor_wire_status'] = wire['status']
+                result['checks'].append({'name': 'Both MTC recovery wire negotiations',
+                                         'status': 'PASS', 'detail': wire['status'] + '; 0xca34 provisional'})
+            except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                result['reconnect']['trust_anchor_wire_status'] = 'FAIL'
+                result['reconnect']['trust_anchor_wire_reason'] = str(exc)
+                result['checks'].append({'name': 'Both MTC recovery wire negotiations',
+                                         'status': 'FAIL', 'detail': str(exc)})
         failed = any(c['status'] == 'FAIL' for c in result['checks'])
         result['status'] = 'FAIL' if failed else 'PASS' if record else 'PARTIAL'
         result['tls_status'] = result['status']

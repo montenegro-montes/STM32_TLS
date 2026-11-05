@@ -44,7 +44,7 @@ class SessionControl:
         with self.locked():
             self.write({'state': 'revoked', 'at_monotonic': time.monotonic()})
 
-    def issue(self, attempt_id, boot_id, deadline):
+    def issue(self, attempt_id, boot_id, deadline, allow_retry=False):
         if not attempt_id or len(bytes.fromhex(boot_id)) != 8:
             raise ValueError('A permission needs an attempt ID and an eight-byte boot ID')
         if not math.isfinite(deadline) or deadline <= time.monotonic():
@@ -54,7 +54,29 @@ class SessionControl:
                 raise ValueError('Permission expired while waiting for control lock')
             self.write({'state': 'armed', 'token': uuid.uuid4().hex,
                         'attempt_id': attempt_id, 'boot_id': boot_id,
-                        'deadline_monotonic': deadline})
+                        'deadline_monotonic': deadline,
+                        'allow_retry': bool(allow_retry), 'retry_used': False})
+
+    def rearm_retry(self, old_boot_id, new_boot_id):
+        # One fresh socket only, under the same attempt and original deadline.
+        if old_boot_id == new_boot_id or len(bytes.fromhex(new_boot_id)) != 8:
+            return False
+        with self.locked():
+            record = self.read()
+            deadline = record.get('deadline_monotonic')
+            valid = (record.get('state') == 'consumed' and
+                     record.get('allow_retry') is True and
+                     record.get('retry_used') is False and
+                     record.get('boot_id') == old_boot_id and
+                     isinstance(deadline, (int, float)) and math.isfinite(deadline) and
+                     time.monotonic() < deadline)
+            if not valid:
+                return False
+            record['state'] = 'armed'
+            record['boot_id'] = new_boot_id
+            record['retry_used'] = True
+            self.write(record)
+            return True
 
     @contextmanager
     def claim(self, boot_id):

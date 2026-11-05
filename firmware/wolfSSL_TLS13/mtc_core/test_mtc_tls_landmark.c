@@ -10,8 +10,8 @@
 #include "mtc_landmark_vectors.h"
 #include "mtc_tls_landmark_vectors.h"
 #include <string.h>
-#define LANDMARK_TLS_CASES 11u
-#define LANDMARK_TLS_CHECKS 206u
+#define LANDMARK_TLS_CASES 12u
+#define LANDMARK_TLS_CHECKS 238u
 volatile uint32_t mtc_tl_done=0,mtc_tl_passed=0,mtc_tl_checks=0,mtc_tl_failures=0;
 volatile uint32_t mtc_tl_case=0,mtc_tl_first_failure=0,mtc_tl_completed=0;
 volatile uint32_t mtc_tl_expected_checks=LANDMARK_TLS_CHECKS;
@@ -101,7 +101,7 @@ int test_mtc_tls_landmark_run(void)
     for(i=0;i<LANDMARK_TLS_CASES;++i){
         mtc_tl_case=i;test_now=MTC_TLS_TEST_EPOCH;changed_store=store;
         config.expected_dns=i==6?"wrong.example.com":"server.mtc.example.com";
-        config.expected_dns_len=strlen(config.expected_dns);negative=i!=0;
+        config.expected_dns_len=strlen(config.expected_dns);negative=i!=0&&i!=11;
         ssl=wolfSSL_new(ctx);check(ssl!=NULL,1);if(!ssl)goto cleanup;
         if(i==10)changed_store.subtrees[0].root[0]^=1;
         ret=mtc_tls_bind_landmark(ssl,&config,&changed_store);
@@ -117,6 +117,13 @@ int test_mtc_tls_landmark_run(void)
         if(i==3)ee[ee_size-1]^=1;
         if(i==4)ee_size=0;
         if(i==5){memcpy(ee+ee_size,ee,ee_size);ee_size=(word16)(ee_size*2u);}
+        if(i==11){
+            word32 old_list=get16(ee+4),extra=1u+authority.ca_binary_len;
+            ee[6u+old_list]=(byte)authority.ca_binary_len;
+            memcpy(ee+7u+old_list,authority.ca_binary,authority.ca_binary_len);
+            put16(ee+4,old_list+extra);put16(ee+2,old_list+extra+2u);
+            ee_size=(word16)(ee_size+extra);
+        }
         body_size=certificate_message(i==9?tls_cv0_cert:tls_landmark_cert,
                                      i==9?sizeof(tls_cv0_cert):sizeof(tls_landmark_cert));
         if(i==7)message[5+7+sizeof(tls_landmark_cert)-1]^=1;
@@ -133,6 +140,7 @@ int test_mtc_tls_landmark_run(void)
         check(ssl->options.peerAuthGood==0&&ssl->options.havePeerVerify==0,1);
         check(mtc_tls_status(ssl,&status),0);
         check(status.offered==1&&status.available==(unsigned)parse_ok,1);
+        check(status.standalone_available==(unsigned)(i==1||i==11),1);
         check(status.credential_verified==(unsigned)!negative&&status.signer_mask==0,1);
         check((status.last_result==0)==!negative,1);
         if(!negative){

@@ -84,7 +84,7 @@ static int wait_selection(UART_HandleTypeDef *uart)
 #if defined(WOLFSSL_HAVE_MLKEM) && defined(WOLFSSL_PQC_HYBRIDS)
     mask |= 0x02a0u;
 #if defined(HAVE_CURVE25519) && !defined(WOLFSSL_NO_ML_KEM_768)
-    mask |= 0x8000u; /* Choices 11..13; low bits are already capability flags. */
+    mask |= 0x8000u; /* Extended X25519 hybrid campaign choices. */
 #endif
 #endif
     if (uart_tls_io_start(&lab_uart, uart) != HAL_OK) return -16001;
@@ -117,7 +117,7 @@ static int wait_selection(UART_HandleTypeDef *uart)
             if (length >= 17u) memcpy(reply,lab_uart.frame_out+9,8);
             if ((length!=27u && length!=28u) || memcmp(lab_uart.frame_out,nonce,8) ||
                 lab_uart.frame_out[8]!=(length==27u?1u:2u) || lab_uart.frame_out[17]<1u ||
-                lab_uart.frame_out[17]>13u ||
+                lab_uart.frame_out[17]>18u ||
                 !(mask & (lab_uart.frame_out[17]>=11u ? 0x8000u : (1u<<(lab_uart.frame_out[17]-1u)))) ||
                 get16(lab_uart.frame_out+18)>32u || !get16(lab_uart.frame_out+20) ||
                 (uint32_t)get16(lab_uart.frame_out+18)+get16(lab_uart.frame_out+20)>128u ||
@@ -194,7 +194,7 @@ static int wait_selection(UART_HandleTypeDef *uart)
         }
         if (type != LAB_RUNTIME_SELECT || (length != 10u && length != 11u) ||
             memcmp(lab_uart.frame_out, nonce, 8) || lab_uart.frame_out[8] != 1u ||
-            lab_uart.frame_out[9] < 1u || lab_uart.frame_out[9] > 13u ||
+            lab_uart.frame_out[9] < 1u || lab_uart.frame_out[9] > 18u ||
             (length == 11u && (lab_uart.frame_out[10] != 1u || !sync_started)) ||
             !(mask & (lab_uart.frame_out[9]>=11u ? 0x8000u : (1u << (lab_uart.frame_out[9] - 1u))))) {
             ++lab_uart.stale_frames; continue;
@@ -228,7 +228,22 @@ static int run_selected(UART_HandleTypeDef *uart, LabRuntimeFinish finish)
     } else {
         MtcNetworkGroup requested = lab_runtime_choice >= 12u ? MTC_NETWORK_X25519_HYBRID : (lab_runtime_choice == 8u || lab_runtime_choice == 10u)
                                     ? MTC_NETWORK_HYBRID : MTC_NETWORK_P256;
-        if (lab_runtime_choice <= 8u || lab_runtime_choice == 12u) {
+        if (lab_runtime_choice == 18u) {
+            result = mtc_network_local_landmark_corrupted_fixture_run(uart, requested);
+            mode = 20;
+        } else if (lab_runtime_choice == 17u) {
+            result = mtc_network_local_landmark_expired_fixture_run(uart, requested);
+            mode = 19;
+        } else if (lab_runtime_choice == 16u) {
+            result = mtc_network_coverage_reconnect_fixture_run(uart, requested);
+            mode = 18;
+        } else if (lab_runtime_choice == 15u) {
+            result = mtc_network_reconnect_fixture_run(uart, requested);
+            mode = 17;
+        } else if (lab_runtime_choice == 14u) {
+            result = mtc_network_landmark_unavailable_fixture_run(uart, requested);
+            mode = 16;
+        } else if (lab_runtime_choice <= 8u || lab_runtime_choice == 12u) {
             result = mtc_network_fixture_run(uart, requested); mode = 9;
         } else {
             result = mtc_network_landmark_fixture_run(uart, requested); mode = 13;

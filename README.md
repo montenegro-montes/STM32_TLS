@@ -9,6 +9,25 @@ and the manual validation procedure. Existing traces and captures remain readabl
 adjusted sampled energy, with separate capture/statistics CSVs for campaigns.
 See [saved-run analysis](docs/run-analysis.md) for commands and availability rules.
 
+## Isolated STM32 client cryptography
+
+After flashing the dedicated mode-15 benchmark ELF and connecting the STM32 UART,
+PF13/TGI, and STLINK-V3PWR, run a single SHA-256 smoke capture or all 23
+client-side operations:
+
+```sh
+./bin/stm32-crypto-bench --operation-id 6 --run-id sha256-check --allow-power-on
+./bin/stm32-crypto-bench --run-id full-01 --allow-power-on
+```
+
+The launcher detects both serial ports and the saved benchmark ELF. A stopped full run can continue with `./bin/stm32-crypto-bench --resume --run-id full-01 --allow-power-on`; it reuses recent stable meter conditioning when the recorded checks pass. It accepts
+`--uart-port`, `--meter-port`, and `--elf` when a specific device or build must
+be selected. Use the `summary` subcommand with `--accept-provisional` for
+exploratory averages. After a full run, use the `sensitivity` subcommand on the run directory to
+assess hypothetical timing shifts for every saved operation. See
+[the isolated-crypto guide](docs/isolated-crypto-energy.md) for the flash step,
+wiring, operations, raw evidence, and alignment limitation.
+
 ## TLS campaigns without debugger or reset
 
 Build and flash the updated mode-14 firmware once. The default `stm32-measure`
@@ -49,7 +68,7 @@ protocol, exact timing boundaries, the manual two-campaign/error test and checks
 PF13 is LOW outside measured connect loops and throughout warmups. Use
 `--no-marker` when no GPIO marker is wanted. VOUT supply control is available in
 campaigns: `o` checks/enables VOUT at its existing reference, `p` powers it off,
-and `d` changes device setup. VOUT is also checked before each campaign; an ON
+and `u` changes device setup. VOUT is also checked before each campaign; an ON
 supply stays ON without reset. Quit offers to turn it off. Close/release
 CubeMonitor-Power during these controls. `--no-meter` skips all meter access.
 Campaign current acquisition is automatic after the existing PF13/TGI probe
@@ -335,7 +354,7 @@ The original [proposal](proposals/mtc-tls-adapter/README.md) is retained as hist
 
 The P-256 client and manual host launcher are installed. Follow the
 [mode-9 procedure](docs/mtc-network-step.md). Use menu scenario 7 or
-`./bin/stm32-mtc --run --mode8-verified`. The launcher checks the one
+`python3 host/mtc_network_run.py --run --mode8-verified`. The launcher checks the one
 key in the source snapshot against the pinned certificate and asks for a path
 only when it cannot find a match. `--server-key` remains an explicit override.
 The repository Release ELF is selected by default. No Docker rebuild is required
@@ -367,7 +386,7 @@ sequence. Timing and energy measurements are separate work.
 See [capture files, timing boundaries and manual acceptance](docs/communication-evidence.md).
 
 The six-profile [energy campaign plan](docs/energy-campaign.md) can be created
-offline with `./bin/stm32-energy plan`. It records no power samples and does not
+offline with `python3 host/energy_campaign.py plan`. It records no power samples and does not
 assume a validated connection between the NUCLEO-L4R5ZI-P and STLINK-V3PWR.
 Network firmware modes 1, 2, 3, 9 and 13 now record target-side trace events
 and send a framed client verdict after TLS cleanup. The menu saves a matching
@@ -574,7 +593,7 @@ After flashing, run the menu with the ELF you built:
 ```
 
 Menu `a` changes signatures, including authority/cofirmant signatures for MTC.
-Menu `l` selects X.509 depth D=2, D=3 (default), or D=4. D counts root and
+Menu `d` selects X.509 depth D=2, D=3 (default), or D=4. D counts root and
 server: root/server, root/intermediate/server, or root/intermediate1/intermediate2/server.
 The active selection appears in the menu and the pre-campaign summary. It does
 not change MTC credentials, protocol selections or authority/cofirmant topology.
@@ -699,3 +718,13 @@ docker build -f docker/Dockerfile -t mt-tls-lab:local .
 ```
 
 These changes have not been built or exercised on the board by the editor.
+
+
+The signature/scenario matrix supports Ctrl+C and checkpoint-based restart:
+see [restartable campaign matrix](docs/campaign-matrix.md). Repeating the same
+command resumes the unfinished combination after checking firmware/inputs;
+completed campaigns are preserved.
+
+
+V3PWR acquisitions now include initial thermal settling and internal calibration
+before TGI arming; see [meter preparation](docs/v3pwr-conditioning.md).

@@ -4,7 +4,7 @@ import time
 from acquisition_analysis import integrate_current_csv
 from gpio_sync import PowerStart
 from runtime_control import SYNC_CAPABILITY
-from stlink_v3pwr import STLinkCapture
+from stlink_v3pwr import STLinkCapture, MeterThermalLimit
 
 
 class ManualCaptureRequired(ValueError):
@@ -51,9 +51,16 @@ class CampaignCapture:
                 raise ManualCaptureRequired('Flashed firmware does not advertise the GPIO probe')
             anchored_firmware = bool(state.get('runtime_capabilities', 0) & 0x0400)
             self.probe = STLinkCapture(self.directory/('power' if anchored_firmware else 'power-probe'), self.args.meter_port,
-                                      self.args.meter_rate, trigger_mode='hardware')
+                                      self.args.meter_rate, trigger_mode='hardware',
+                                      settle_seconds=0 if getattr(self.args,'meter_thermal_ready',False) else getattr(self.args,'meter_settle_seconds',180),
+                                      reference_temperature=getattr(self.args,'meter_reference_c',None),
+                                      cooldown_seconds=getattr(self.args,'meter_cooldown_max_seconds',600))
             self.probe.info.update(campaign_id=self.args.current_campaign_id, role='pre-campaign GPIO probe')
             self.probe.prepare(confirm_power_on=self.confirm_power_on)
+            # Finish thermal preparation before starting the short GPIO-probe deadline.
+            self.probe.condition_for_measurement()
+            self.args.meter_reference_c=self.probe.reference_temperature
+            self.args.meter_thermal_ready=True
             probe = ProbeOnly(self.probe, True, self.directory.name+'-probe',
                               time.monotonic()+15)
             self.probe_control = probe
@@ -67,6 +74,7 @@ class CampaignCapture:
                 anchor = self.probe.info.get('campaign_anchor')
                 if not isinstance(anchor, dict) or not anchor.get('core_clock_hz'):
                     raise ManualCaptureRequired('Firmware advertised an anchor but did not report it')
+                self.args.meter_thermal_ready=True
                 self.capture, self.probe = self.probe, None
                 self.capture.info.update(role='Continuous campaign acquisition from GPIO origin',
                                          warmups_included=True, tls_window_aligned=False)
@@ -79,17 +87,24 @@ class CampaignCapture:
             # Re-arm as one continuous software acquisition: repeated handshake
             # edges must not be interpreted as stream stop/retrigger boundaries.
             self.capture = STLinkCapture(self.directory/'power', self.args.meter_port,
-                                        self.args.meter_rate, trigger_mode='software')
+                                        self.args.meter_rate, trigger_mode='software',
+                                        settle_seconds=0 if getattr(self.args,'meter_thermal_ready',False) else getattr(self.args,'meter_settle_seconds',180),
+                                      reference_temperature=getattr(self.args,'meter_reference_c',None),
+                                      cooldown_seconds=getattr(self.args,'meter_cooldown_max_seconds',600))
             self.capture.info.update(campaign_id=self.args.current_campaign_id,
                                      scope=self.info['scope'], warmups_included=True,
                                      tls_window_aligned=False)
             self.capture.prepare(confirm_power_on=self.confirm_power_on)
             self.capture.start()
+            self.args.meter_thermal_ready=True
             self.info.update(mode='automatic', status='recording', probe_confirmed=True,
                              storage_directory='power', synchronization='PF13/TGI probe confirmed; campaign sample timeline is not aligned to TLS edges')
             print('  PF13/TGI probe confirmed. Automatic continuous current capture is running.')
             print('  Saving power/current.csv; warmups and pauses are included. No TLS-only energy inference.')
         except (OSError, ValueError, RuntimeError) as exc:
+            if isinstance(exc,MeterThermalLimit):
+                self.stop()
+                raise
             if self.probe_control is not None:
                 self.info['gpio_probe'] = dict(self.probe_control.info)
             self.stop()
@@ -114,6 +129,9 @@ class CampaignCapture:
             if capture is not None:
                 try:
                     self.info[key] = capture.stop()
+                    final=self.info[key].get('temperature_after_acquisition') or {}
+                    if final.get('status')=='AVAILABLE':
+                        self.args.meter_last_temperature_c=final['temperature_c']
                 except (OSError, ValueError, RuntimeError) as exc:
                     self.info.update(status='failed', error=str(exc))
         if self.info['mode'] == 'automatic' and self.info['status'] == 'recording':

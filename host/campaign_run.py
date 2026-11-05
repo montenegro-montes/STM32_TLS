@@ -233,7 +233,11 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
         if report['phase_energy']['status']=='ESTIMATED':
             mean=report['phase_energy']['measured_handshake_energy_mean_estimated_j']
             field('Estimated handshake mean (mJ)',mean*1000 if mean is not None else 'Unavailable')
-            print('  Phase energy is ESTIMATED; trigger latency and clock drift remain uncalibrated.')
+            print('  Raw phase energy is ESTIMATED; no synchronization correction is applied to raw values.')
+            if report.get('sync_adjustment', {}).get('applied_to_phase_windows'):
+                print('  Adjusted results apply the provisional trigger-offset/clock-drift correction; absolute accuracy remains unvalidated.')
+            else:
+                print('  No provisional synchronization correction was applied to phase energy; absolute accuracy remains unvalidated.')
             field('Phase CSV',directory/'phase-energy.csv')
         else:
             field('TLS-only energy',report['phase_energy'].get('reason','Unavailable'))

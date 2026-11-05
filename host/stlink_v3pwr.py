@@ -4,6 +4,7 @@ Raw input is authoritative. Sample time is record index / configured frequency;
 host timestamps do not locate TLS boundaries on the instrument clock.
 """
 import csv
+from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
 import json
@@ -41,6 +42,8 @@ class AsciiSamples:
     def __init__(self, rate, voltage, writer):
         self.rate, self.voltage, self.writer = rate, voltage, writer
         self.next_id = self.count = self.missing = 0
+        self.gaps = []
+        self.automatic_calibrations = 0
         self.ended = self.summary = self.summary_done = False
 
     def feed(self, line):
@@ -62,7 +65,11 @@ class AsciiSamples:
             value = int(record_marker.group(1))
             if value < self.next_id or value > 0xffffffff:
                 raise ValueError('Instrument record ID moved backwards')
-            self.missing += value - self.next_id
+            gap=value-self.next_id
+            if gap and len(self.gaps)<128:
+                self.gaps.append(dict(first_missing_record=self.next_id,next_record=value,
+                                      missing_samples=gap,reason='automatic_calibration' if line.endswith('after Calib') else 'unspecified_record_gap'))
+            self.missing += gap
             self.next_id = value
             return False
         if line.startswith('ack '):
@@ -78,6 +85,7 @@ class AsciiSamples:
         # API-1 emits this notification after its calibration record marker.
         # The RecID jump retains missing samples; the warning is not a sample.
         if line == 'warning: An automatic calibration has been done':
+            self.automatic_calibrations += 1
             return False
         current = engineering_value(line)
         self.writer.writerow((self.next_id, format(self.next_id / self.rate, '.12g'),
@@ -87,10 +95,88 @@ class AsciiSamples:
         return True
 
 
+def thermal_stability(observations):
+    """Preventive lab criterion, not an instrument accuracy specification."""
+    usable=[item for item in observations if item.get('status')=='AVAILABLE' and
+            isinstance(item.get('temperature_c'),(int,float)) and
+            isinstance(item.get('monotonic_ns'),int)]
+    if not usable:
+        return dict(stable=False,reason='No valid temperature observations')
+    end=usable[-1]['monotonic_ns']
+    window=[item for item in usable if end-120_000_000_000<=item['monotonic_ns']<=end]
+    span=(window[-1]['monotonic_ns']-window[0]['monotonic_ns'])/1e9
+    if len(window)<4 or span<90:
+        return dict(stable=False,reason='Need at least four readings spanning 90 seconds',window_s=span)
+    values=[float(item['temperature_c']) for item in window]
+    times=[(item['monotonic_ns']-window[0]['monotonic_ns'])/1e9 for item in window]
+    xm=sum(times)/len(times);ym=sum(values)/len(values)
+    denominator=sum((x-xm)**2 for x in times)
+    slope=60*sum((x-xm)*(y-ym) for x,y in zip(times,values))/denominator
+    spread=max(values)-min(values)
+    return dict(stable=spread<=0.5 and abs(slope)<=0.2,range_c=spread,
+                trend_c_per_min=slope,window_s=span,reference_temperature_c=ym,
+                policy='Range <=0.5 C and absolute trend <=0.2 C/min over >=90 s; laboratory criterion')
+
+
+def reusable_thermal_reference(previous, current_info, current_temperature, now_ns):
+    """Reuse a recent stable reference only for the same powered meter setup."""
+    if not isinstance(previous, dict) or not previous.get('complete'):
+        return None, 'No complete previous capture'
+    conditioning=previous.get('meter_conditioning') or {}
+    if (conditioning.get('status')!='PREPARED_NOT_ACCURACY_VALIDATED' or
+            not ((conditioning.get('stability') or {}).get('stable') or
+                 conditioning.get('reuse_from_previous'))):
+        return None, 'Previous capture has no established stable reference'
+    for key in ('identity','port','sample_rate_hz','voltage_reference_v'):
+        if previous.get(key)!=current_info.get(key):
+            return None, 'Meter setup changed: '+key
+    if (previous.get('missing_samples') or previous.get('error') or
+            previous.get('automatic_calibrations_during_capture')):
+        return None, 'Previous capture has gaps or errors'
+    after=previous.get('temperature_after_acquisition') or {}
+    if after.get('status')!='AVAILABLE':
+        # Older captures may have an unread 'ack stop' before the post-capture
+        # temperature query. A short, complete capture can use its immediate
+        # post-calibration reading, with this weaker provenance retained.
+        candidate=conditioning.get('temperature_after_calibration') or {}
+        stop_ns=previous.get('stop_command_monotonic_ns',0)
+        if (candidate.get('status')!='AVAILABLE' or
+                not 0<stop_ns-candidate.get('monotonic_ns',0)<=30_000_000_000):
+            return None, 'Post-capture temperature unavailable and capture was not short'
+        after=candidate
+    if current_temperature.get('status')!='AVAILABLE':
+        return None, 'Current meter temperature is unavailable'
+    age=(now_ns-after.get('monotonic_ns',0))/1e9
+    if not 0<=age<=300:
+        return None, 'Previous temperature is older than five minutes'
+    reference=conditioning.get('reference_temperature_c')
+    if not isinstance(reference,(int,float)) or not math.isfinite(reference):
+        return None, 'Previous stable reference is missing'
+    now=current_temperature['temperature_c']
+    if (abs(now-after['temperature_c'])>0.3 or abs(now-reference)>0.5):
+        return None, 'Temperature changed beyond reuse limits'
+    return reference, None
+
+
+class MeterThermalLimit(ValueError):
+    """Do not fall back to an unconditioned automatic measurement."""
+
+
 class STLinkCapture:
-    def __init__(self, directory, port, rate=20000, trigger_mode='software'):
+    def __init__(self, directory, port, rate=20000, trigger_mode='software', settle_seconds=None, reference_temperature=None, cooldown_seconds=600, conditioning_reuse=None):
         if rate not in (1000, 2000, 5000, 10000, 20000):
             raise ValueError('ASCII capture rate must be 1000, 2000, 5000, 10000 or 20000 Hz')
+        if settle_seconds is not None and (not math.isfinite(settle_seconds) or not 0 <= settle_seconds <= 1800):
+            raise ValueError('Meter settling time must be 0..1800 seconds')
+        if reference_temperature is not None and not math.isfinite(reference_temperature):
+            raise ValueError('Invalid meter reference temperature')
+        if not math.isfinite(cooldown_seconds) or not 0 <= cooldown_seconds <= 1800:
+            raise ValueError('Meter cooldown time must be 0..1800 seconds')
+        self.reference_temperature = reference_temperature
+        self.cooldown_seconds = cooldown_seconds
+        self.settle_seconds = settle_seconds
+        self.conditioning_reuse = conditioning_reuse
+        self.conditioned = False
         self.directory, self.port, self.rate = directory, port, rate
         if trigger_mode not in ('software', 'hardware'):
             raise ValueError('Unknown trigger mode')
@@ -121,7 +207,10 @@ class STLinkCapture:
             return self
         self.stop()
         replacement = STLinkCapture(self.directory.parent / (self.directory.name + '-software-fallback'),
-                                   self.port, self.rate)
+                                   self.port, self.rate,
+                                   settle_seconds=0 if self.conditioned else self.settle_seconds,
+                                   reference_temperature=self.reference_temperature,
+                                   cooldown_seconds=self.cooldown_seconds)
         replacement.info.update(sync_fallback_reason=reason,
                                 discarded_hardware_probe_directory=str(self.directory))
         replacement.prepare()
@@ -169,6 +258,9 @@ class STLinkCapture:
                 continue
             if line.startswith(('err', 'error')):
                 raise ValueError('Instrument rejected command: ' + line)
+            if self.closed and self.start_requested and re.match(r'^ack stop(?:\s|:|$)', line):
+                self.info['stop_ack_received_monotonic_ns']=time.monotonic_ns()
+                continue
             if re.match(r'^ack ' + re.escape(expected) + r'(?:\s|:|$)', line):
                 return line
             raise ValueError('Unexpected instrument reply: ' + line)
@@ -298,6 +390,117 @@ class STLinkCapture:
             reset['error'] = str(exc) or type(exc).__name__
             raise
 
+    def temperature(self, phase='observation'):
+        """Idle-only telemetry; internal sensor is not a calibrated ambient probe."""
+        stamp=time.monotonic_ns()
+        try:
+            value=self._query('temp degc refresh','temp')
+            text=re.sub(r'(?i)(?:degc|celsius|°c|c)$','',value).strip()
+            negative=text.startswith('-')
+            number=engineering_value(text[1:] if negative else text)
+            result=dict(status='AVAILABLE',temperature_c=-number if negative else number,
+                        reply=value,monotonic_ns=stamp)
+        except (OSError,ValueError,RuntimeError) as exc:
+            result=dict(status='UNAVAILABLE',reason=str(exc),monotonic_ns=stamp)
+        result.update(phase=phase,utc=datetime.now(timezone.utc).isoformat())
+        self.info['temperature_log']='temperature.jsonl'
+        with (self.directory/'temperature.jsonl').open('a') as output:
+            output.write(json.dumps(result)+'\n')
+        if result['status']=='AVAILABLE':
+            print('  V3PWR temperature ['+phase+']: '+str(result['temperature_c'])+' C (internal sensor)',flush=True)
+        return result
+
+    def wait_for_cooling(self, observation, thermal):
+        """Compatibility name: wait for equilibrium, not a stale low temperature."""
+        if observation.get('status')!='AVAILABLE':
+            raise MeterThermalLimit('Temperature unavailable; automatic acquisition not started')
+        thermal.update(previous_reference_temperature_c=self.reference_temperature,
+                       stability_window_min_s=90,stability_range_max_c=0.5,
+                       stability_trend_max_c_per_min=0.2,cooldown_max_s=self.cooldown_seconds,
+                       threshold_source='Laboratory stability policy, not ST operating-temperature limits')
+        observations=thermal['temperature_observations']
+        observations.append(observation)
+        started=time.monotonic();deadline=started+self.cooldown_seconds
+        print('  Waiting for stable V3PWR temperature; no requirement to return to the cold-start value.',flush=True)
+        while True:
+            stability=thermal_stability(observations)
+            thermal['stability']=stability
+            if stability['stable']:
+                reference=stability['reference_temperature_c']
+                thermal.update(reference_temperature_c=reference,cooldown_elapsed_s=time.monotonic()-started,
+                               reference_selection='Current stable window before calib')
+                print('  V3PWR stable: reference '+str(round(reference,2))+' C; calibrating before capture.',flush=True)
+                return reference
+            if time.monotonic()>=deadline:
+                thermal['cooldown_elapsed_s']=time.monotonic()-started
+                raise MeterThermalLimit('V3PWR temperature did not stabilize within the configured limit; acquisition not started')
+            time.sleep(min(30,max(0,deadline-time.monotonic())))
+            if self._query('pwr vout get','pwr').split()[-1]!='on':
+                raise MeterThermalLimit('VOUT OFF during settling; acquisition not started')
+            observation=self.temperature('stabilizing')
+            observations.append(observation)
+            if observation.get('status')!='AVAILABLE':
+                raise MeterThermalLimit('Temperature unavailable during settling; acquisition not started')
+
+    def condition_for_measurement(self):
+        """Stabilize/calibrate before arming; never reset or change VOUT reference."""
+        if self.conditioned or self.settle_seconds is None:
+            return
+        if self.start_requested:
+            raise ValueError('Meter conditioning is forbidden during acquisition')
+        thermal=dict(settle_requested_s=self.settle_seconds,started_monotonic_ns=time.monotonic_ns(),
+                     temperature_observations=[],automatic_calibration_disabled=False)
+        self.info['meter_conditioning']=thermal
+        initial=self.temperature('before_settling')
+        thermal['temperature_observations'].append(initial)
+        reference,reason=reusable_thermal_reference(
+            self.conditioning_reuse,self.info,initial,time.monotonic_ns())
+        if reference is not None:
+            thermal.update(reuse_from_previous=True,reuse_max_age_s=300,
+                           reuse_max_reference_difference_c=0.5,
+                           reuse_max_last_temperature_difference_c=0.3,
+                           reference_temperature_c=reference,
+                           reference_selection='Recent stable prior capture, checked against current sensor',
+                           previous_capture_directory=self.conditioning_reuse.get('storage_directory'),
+                           previous_temperature_source=(
+                               'after_acquisition' if (self.conditioning_reuse.get('temperature_after_acquisition') or {}).get('status')=='AVAILABLE'
+                               else 'after_calibration_short_capture_fallback'),
+                           settle_elapsed_s=0,cooldown_elapsed_s=0)
+            print('  V3PWR stable conditioning reused; recalibrating before capture.',flush=True)
+        else:
+            thermal['reuse_rejection_reason']=reason
+            started=time.monotonic()
+            deadline=started+self.settle_seconds
+            if self.settle_seconds:
+                print('  V3PWR settling: '+str(self.settle_seconds)+' s with VOUT ON; outside acquisition.',flush=True)
+            while time.monotonic()<deadline:
+                remaining=deadline-time.monotonic()
+                time.sleep(min(30,max(0,remaining)))
+                if self._query('pwr vout get','pwr').split()[-1]!='on':
+                    raise ValueError('VOUT turned OFF during meter settling')
+                thermal['temperature_observations'].append(self.temperature('settling'))
+                print('  V3PWR settling: '+str(max(0,int(deadline-time.monotonic())))+' s remaining.',flush=True)
+            thermal['settle_elapsed_s']=time.monotonic()-started
+            reference=self.wait_for_cooling(self.temperature('before_campaign'),thermal)
+        self.reference_temperature=reference
+        print('  Calibrating V3PWR before acquisition (calib); target power is retained.',flush=True)
+        thermal['calibration_requested_monotonic_ns']=time.monotonic_ns()
+        thermal['calibration_ack']=self._command('calib')
+        # UM3097 specifies approximately one second maximum for self-calibration.
+        # An ACK alone is not treated as a precision completion timestamp.
+        time.sleep(1.2)
+        if self._query('pwr vout get','pwr').split()[-1]!='on':
+            raise ValueError('VOUT not ON after meter calibration')
+        voltage=engineering_value(self._query('volt vout get','volt').split()[-1])
+        if voltage!=self.info['voltage_reference_v']:
+            raise ValueError('VOUT reference changed during meter calibration')
+        thermal['temperature_after_calibration']=self.temperature('after_calibration')
+        if thermal['temperature_after_calibration'].get('status')!='AVAILABLE':
+            raise MeterThermalLimit('Temperature unavailable after calibration; acquisition not started')
+        thermal['finished_monotonic_ns']=time.monotonic_ns()
+        thermal['status']='PREPARED_NOT_ACCURACY_VALIDATED'
+        self.conditioned=True
+
     def start(self):
         if self.closed:
             raise ValueError('Meter capture is already closed')
@@ -310,7 +513,8 @@ class STLinkCapture:
             voltage = engineering_value(self._query('volt vout get', 'volt').split()[-1])
             if voltage != self.info['voltage_reference_v']:
                 raise ValueError('VOUT reference changed after preparation; start a new attempt')
-            # Preserve target power. Do not send hrc, pwr, targrst or calibration.
+            self.condition_for_measurement()
+            # Supply and voltage are preserved; calibration is completed before arming.
             for command in ('pwrend on', 'freq 1000', 'format ascii_dec',
                             'freq ' + str(self.rate), 'output current',
                             'acqtime inf', 'trigsrc ' + ('hw' if self.trigger_mode == 'hardware' else 'sw'),
@@ -391,17 +595,40 @@ class STLinkCapture:
             self.error = self.error or str(exc)
         finally:
             self.halt.set()
+            try:
+                if self.serial and self.conditioned:
+                    if (self.decoder and self.decoder.ended and self.decoder.summary_done and
+                            (not self.worker or not self.worker.is_alive())):
+                        self.info['temperature_after_acquisition']=self.temperature('after_acquisition')
+                        initial=(self.info.get('meter_conditioning') or {}).get('temperature_after_calibration') or {}
+                        final=self.info['temperature_after_acquisition']
+                        if initial.get('status')=='AVAILABLE' and final.get('status')=='AVAILABLE':
+                            self.info['temperature_rise_during_acquisition_c']=final['temperature_c']-initial['temperature_c']
+                    else:
+                        self.info['temperature_after_acquisition']=dict(status='UNAVAILABLE',
+                            reason='Stream closure not confirmed; no temperature command sent')
+            except Exception as exc:
+                self.info['temperature_after_acquisition']=dict(status='UNAVAILABLE',reason=str(exc))
             if self.serial:
-                self.serial.close()
+                try:
+                    self.serial.close()
+                except Exception as exc:
+                    self.error=self.error or 'Serial close failed: '+str(exc)
             if self.worker and self.worker.is_alive():
                 self.worker.join(timeout=1)
             for handle in (self.raw, self.commands, self.csv_file):
                 if handle:
-                    handle.close()
+                    try:
+                        handle.close()
+                    except Exception as exc:
+                        self.error=self.error or 'Capture file close failed: '+str(exc)
             decoder = self.decoder
             self.info.update(error=self.error, samples=decoder.count if decoder else 0,
                              next_record_id=decoder.next_id if decoder else None,
                              missing_samples=decoder.missing if decoder else None,
+                             sample_gaps=decoder.gaps if decoder else [],
+                             sample_gap_detail_limit=128,
+                             automatic_calibrations_during_capture=decoder.automatic_calibrations if decoder else 0,
                              end_received=bool(decoder and decoder.ended),
                              summary_received=bool(decoder and decoder.summary_done),
                              complete=bool(decoder and decoder.ended and decoder.count and

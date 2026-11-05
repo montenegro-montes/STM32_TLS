@@ -50,7 +50,7 @@ class RuntimeControl(SessionControl):
 
     def issue_selection(self, attempt_id, ready_id, choice, deadline, hardware_trigger=False):
         if (not attempt_id or len(bytes.fromhex(ready_id)) != 8 or
-                choice not in range(1, 14) or not math.isfinite(deadline) or
+                choice not in range(1, 19) or not math.isfinite(deadline) or
                 deadline <= time.monotonic() or type(hardware_trigger) is not bool):
             raise ValueError('Invalid runtime selection')
         with self.locked():
@@ -74,7 +74,7 @@ class RuntimeControl(SessionControl):
             if (item.get('state') != 'armed' or item.get('ready_id') != ready_id or
                     item.get('command') not in (None, 'sync_probe') or
                     (item.get('command') != 'sync_probe' and
-                     (item.get('choice') not in range(1, 14) or
+                     (item.get('choice') not in range(1, 19) or
                       type(item.get('hardware_trigger', False)) is not bool)) or
                     not isinstance(deadline, (int, float)) or
                     not math.isfinite(deadline) or time.monotonic() >= deadline):

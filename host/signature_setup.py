@@ -38,7 +38,7 @@ def install_public_header(args, root):
     target.parent.mkdir(parents=True,exist_ok=True)
     atomic_text(target, raw.decode('utf-8'))
     print('  Firmware public header installed automatically: '+str(target))
-    print('  Rebuild and flash once before using newly provisioned credentials.')
+    print('  Build and flash only if the selected ELF does not already contain this public material.')
     return True
 
 
@@ -125,14 +125,27 @@ def prepare_x509_depths(args, root, requested):
 
 def prepare_credentials(args, root, scope='all'):
     """Reuse a valid bundle, otherwise create a fresh one without replacing keys."""
-    requested = PROFILES if scope == 'all' else [profile(args.signature)]
+    requested = (PROFILES if scope in ('all','all-a2') else
+                 [p for p in PROFILES if p.name.startswith('ML-DSA-')]
+                 if scope in ('ml-dsa','ml-dsa-a2') else [profile(args.signature)])
     toolchain = probe_container(args, scope, args.signature)
     original = args.signature
     reusable = True
     try:
+        if scope == 'all-a2' and json.loads((args.signature_fixtures/'manifest.json').read_text()).get('fixture_variant') != 'all-with-ml-dsa-a2':
+            raise ValueError('Existing bundle is not the combined full/A2 fixture')
         for item in requested:
             args.signature = item.name
-            local_credentials(args)
+            selected = local_credentials(args)
+            if scope in ('ml-dsa','ml-dsa-a2','all-a2') and item.name.startswith('ML-DSA-') and (
+                    selected[1].get('server_pair_checkpoint_range') != 'exact' or
+                    'trust.bin' not in selected[1].get('files', {})):
+                raise ValueError('Existing ML-DSA bundle lacks a matching Landmark checkpoint')
+            if scope in ('ml-dsa-a2','all-a2') and item.name.startswith('ML-DSA-') and (
+                    selected[1].get('fixture_variant') != 'two-leaf-a2' or
+                    not selected[1].get('a2_landmark_certificate_sha256') or
+                    selected[1].get('source_checkpoint_tree_size') != 2):
+                raise ValueError('Existing ML-DSA bundle lacks two-leaf A2 coverage fixtures')
     except (OSError, ValueError, KeyError, TypeError) as exc:
         reusable = False
         manifest_path = args.signature_fixtures/'manifest.json'
@@ -148,7 +161,7 @@ def prepare_credentials(args, root, scope='all'):
         # An installation failure is not a reason to rotate otherwise valid keys.
         install_public_header(args, root)
         remember_bundle(args, root, toolchain)
-        prepare_x509_depths(args, root, requested)
+        if scope!='ml-dsa-a2':prepare_x509_depths(args, root, requested)
         return False
     source = encoder_checkout(args, root)
     destination = args.signature_fixtures
@@ -163,9 +176,20 @@ def prepare_credentials(args, root, scope='all'):
     previous = args.signature_fixtures
     args.signature_fixtures = destination
     try:
+        if scope == 'all-a2' and json.loads((destination/'manifest.json').read_text()).get('fixture_variant') != 'all-with-ml-dsa-a2':
+            raise ValueError('Generated bundle is not the combined full/A2 fixture')
         for item in requested:
             args.signature = item.name
-            local_credentials(args)
+            selected = local_credentials(args)
+            if scope in ('ml-dsa','ml-dsa-a2','all-a2') and item.name.startswith('ML-DSA-') and (
+                    selected[1].get('server_pair_checkpoint_range') != 'exact' or
+                    'trust.bin' not in selected[1].get('files', {})):
+                raise ValueError('Generated ML-DSA bundle lacks a matching Landmark checkpoint')
+            if scope in ('ml-dsa-a2','all-a2') and item.name.startswith('ML-DSA-') and (
+                    selected[1].get('fixture_variant') != 'two-leaf-a2' or
+                    not selected[1].get('a2_landmark_certificate_sha256') or
+                    selected[1].get('source_checkpoint_tree_size') != 2):
+                raise ValueError('Generated ML-DSA bundle lacks two-leaf A2 coverage fixtures')
     except (OSError, ValueError, KeyError, TypeError):
         args.signature_fixtures = previous
         raise
@@ -173,7 +197,7 @@ def prepare_credentials(args, root, scope='all'):
         args.signature = original
     install_public_header(args, root)
     remember_bundle(args, root, toolchain)
-    prepare_x509_depths(args, root, requested)
+    if scope!='ml-dsa-a2':prepare_x509_depths(args, root, requested)
     print('  Credentials ready: '+str(destination))
     build_instructions(args, root)
     return True
@@ -184,8 +208,12 @@ def require_firmware_material(args):
     selected = selected_fixture(args)
     if selected is None:
         return
-    folder, _, _ = selected
+    folder, manifest, _ = selected
     image = args.elf.read_bytes()
     if any((folder/name).read_bytes() not in image for name in
            ('root.der', 'ca.der', 'authority.mca2', 'trusted-subtrees.mts1')):
         raise ValueError('Selected ELF does not contain this credential bundle. Build and flash its public material, then use --elf with that ELF')
+    if manifest.get('fixture_variant')=='two-leaf-a2':
+        pin=manifest.get('a2_landmark_certificate_sha256')
+        if not isinstance(pin,str) or len(pin)!=64 or bytes.fromhex(pin) not in image:
+            raise ValueError('Selected ELF does not contain the A2 certificate pin; rebuild and flash its public material')

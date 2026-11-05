@@ -15,9 +15,17 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='new output directory; existing files are never replaced')
     parser.add_argument('--toolchain', type=Path, help='directory containing arm-none-eabi-gcc')
     parser.add_argument('--signature-fixtures',type=Path,help='isolated bundle containing the public signature_fixture_profiles.h')
+    parser.add_argument('--lab-mode',choices=('9','12','13','14','15','16'),default='14',
+                        help='9=Standalone network, 12=offline Landmark, 13=Landmark network, '
+                             '14=TLS campaign, 15=isolated client crypto benchmark, '
+                             '16=Landmark absent before CH')
     parser.add_argument('--instrumentation',choices=('on','off'),default='on',
                         help='enable/disable detailed RAM spans; coarse trace stays enabled in both builds')
+    parser.add_argument('--uart-rx-capacity',type=int,choices=(16384,65536),default=65536,
+                        help='UART RX ring bytes; 16 KiB is experimental and limited to MTC network modes')
     args = parser.parse_args()
+    if args.uart_rx_capacity!=65536 and args.lab_mode not in ('9','13','16'):
+        parser.error('16 KiB UART RX is only supported for MTC network modes 9, 13 and 16')
     source = ROOT/'firmware/wolfSSL_TLS13'
     required_hooks={
         'src/tls13.c':'LAB_SCOPE(lab_scope, LAB_M_CV,',
@@ -47,7 +55,12 @@ def main():
     output.mkdir(parents=True)
     for entry in source.iterdir():
         if entry.name not in ('Release','Debug','.metadata'):
-            (output/entry.name).symlink_to(entry,target_is_directory=entry.is_dir())
+            if entry.name == 'mtc_core' and args.signature_fixtures:
+                # Build from an isolated public-header copy; never replace the
+                # provisioned CubeIDE source or an earlier fixture bundle.
+                shutil.copytree(entry, output/entry.name)
+            else:
+                (output/entry.name).symlink_to(entry,target_is_directory=entry.is_dir())
     build = output/'Release'
     build.mkdir()
     for path in generated.rglob('*'):
@@ -57,7 +70,9 @@ def main():
             shutil.copyfile(path,target)
     for path in build.rglob('subdir.mk'):
         path.write_text(path.read_text().replace('-DWOLFSSL_USER_SETTINGS',
-            '-DWOLFSSL_USER_SETTINGS -DLAB_TLS_METRICS='+('1' if args.instrumentation=='on' else '0')))
+            '-DWOLFSSL_USER_SETTINGS -DLAB_TLS_METRICS='+('1' if args.instrumentation=='on' else '0')+
+            ' -DLAB_RUN_TLS13='+args.lab_mode+
+            (' -DUART_TLS_RX_CAPACITY=16384u' if args.uart_rx_capacity==16384 else '')))
     # CubeIDE discovers new C files on refresh. Also include new wrappers in an
     # isolated build made from older generated makefiles, without editing them.
     object_list = build/'objects.list'
@@ -75,9 +90,13 @@ def main():
         bundle=args.signature_fixtures.expanduser().resolve()
         public_header=bundle/'signature_fixture_profiles.h'
         if not public_header.is_file():parser.error('Signature public header is missing')
-        local_header=source/'mtc_core/signature_fixture_profiles.h'
-        if local_header.is_file() and local_header.read_bytes()!=public_header.read_bytes():
-            parser.error('CubeIDE public header differs from the requested bundle; select matching provisioning material before building')
+        manifest=json.loads((bundle/'manifest.json').read_text())
+        public_bytes=public_header.read_bytes()
+        if hashlib.sha256(public_bytes).hexdigest()!=manifest.get('public_header_sha256'):
+            parser.error('Signature public header differs from the bundle manifest')
+        local_header=output/'mtc_core/signature_fixture_profiles.h'
+        if local_header.is_symlink():parser.error('Isolated public header must not be a symbolic link')
+        local_header.write_bytes(public_bytes)
         env['C_INCLUDE_PATH']=str(bundle)+os.pathsep+env.get('C_INCLUDE_PATH','')
     version = subprocess.run([str(tool/'arm-none-eabi-gcc'),'--version'],check=True,capture_output=True,text=True).stdout
     with (output/'build.log').open('x') as log:
@@ -87,10 +106,20 @@ def main():
                 elf_sha256=hashlib.sha256(elf.read_bytes()).hexdigest() if elf.is_file() else None,
                 flashed=False,hardware_validated=False)
     info['detailed_instrumentation']=args.instrumentation
+    info['lab_mode']=int(args.lab_mode)
+    info['uart_rx_capacity_bytes']=args.uart_rx_capacity
     if args.signature_fixtures:
-        info['signature_public_header_sha256']=hashlib.sha256(public_header.read_bytes()).hexdigest()
+        info['signature_public_header_sha256']=hashlib.sha256(public_bytes).hexdigest()
+        info['source_public_header_sha256']=(hashlib.sha256(
+            (source/'mtc_core/signature_fixture_profiles.h').read_bytes()).hexdigest()
+            if (source/'mtc_core/signature_fixture_profiles.h').is_file() else None)
+        info['signature_public_header_isolated']=True
     (output/'build.json').write_text(json.dumps(info,indent=2)+'\n')
     print('Build log: '+str(output/'build.log'))
+    if result.returncode or not elf.is_file():
+        print('Build failed (exit '+str(result.returncode)+'); no ELF was produced. '
+              'Inspect the build log and choose a fresh output directory after fixing the error.')
+        return result.returncode or 1
     print('ELF: '+str(elf))
     return result.returncode
 

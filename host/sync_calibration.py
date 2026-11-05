@@ -88,8 +88,13 @@ def run_calibration(args, directory, bridge, list_ports, confirm_power_on):
             source='READY register readback',accuracy_verified=False)
         print('  MCU clock: '+('LSE-referenced MSI enabled; nominal CPU 80 MHz' if referenced else
               'No LSE/MSI reference confirmed; unreferenced or older firmware'))
-        capture=STLinkCapture(directory/'power',args.meter_port,args.meter_rate,trigger_mode='hardware')
+        capture=STLinkCapture(directory/'power',args.meter_port,args.meter_rate,trigger_mode='hardware',
+                            settle_seconds=0 if getattr(args,'meter_thermal_ready',False) else getattr(args,'meter_settle_seconds',180),
+                            reference_temperature=getattr(args,'meter_reference_c',None),
+                            cooldown_seconds=getattr(args,'meter_cooldown_max_seconds',600))
         capture.prepare(confirm_power_on=confirm_power_on);capture.start()
+        args.meter_thermal_ready=True
+        args.meter_reference_c=capture.reference_temperature
         if capture.first.is_set():raise ValueError('Samples arrived before the requested calibration edge')
         identity=directory.name;nonce=state['runtime_ready_id'];deadline=time.monotonic()+20
         bridge.runtime_control.issue_probe(identity,nonce,deadline,calibration=True)

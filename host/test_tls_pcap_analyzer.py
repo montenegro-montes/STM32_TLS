@@ -159,6 +159,22 @@ class AnalyzerTest(unittest.TestCase):
         self.assertEqual(timing['total_handshake'], 2000)
         self.assertEqual(timing['tcp_syn_to_client_finished'], 5000)
 
+    def test_retry_target_connect_spans_both_attempts(self):
+        record = {'target_trace_complete': True,
+                  'client_verdict': {'mode': 17, 'cycle_counter_enabled': True,
+                                     'overflow': False, 'core_clock_hz': 1_000_000,
+                                     'points': [dict(event=name, target_tick_ms=ms,
+                                                     target_cycle32=ms * 1000)
+                                        for name, ms in (('time_ready', 1),
+                                            ('authority_begin', 1), ('authority_end', 3),
+                                            ('connect_begin', 3), ('time_ready', 4),
+                                            ('authority_begin', 4), ('authority_end', 6),
+                                            ('connect_begin', 6), ('connect_end', 9))]}}
+        intervals = target_trace_intervals(record)['intervals']
+        self.assertEqual(intervals['tls_connect_inclusive']['target_tick_ms'], 6)
+        self.assertEqual(intervals['authority_load']['target_tick_ms'], 2)
+        self.assertEqual(intervals['authority_load_retry']['target_tick_ms'], 2)
+
     def test_target_nested_phase_is_not_added_to_connect(self):
         record = {'target_trace_complete': True,
                   'client_verdict': {'cycle_counter_enabled': True, 'overflow': False,

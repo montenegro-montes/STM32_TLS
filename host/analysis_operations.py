@@ -46,7 +46,7 @@ def read_details(record):
                     row['api_result'],row['start']['target_tick_ms'],row['start']['target_cycle32'],
                     row['end']['target_tick_ms'],row['end']['target_cycle32'],row.get('bytes') or 0)
             decoded.append(parse_metrics(payload))
-        if report.get('boot_id')!=record.get('confirmed_boot_id'):
+        if report.get('boot_id')!=(record.get('retry_boot_id') or record.get('confirmed_boot_id')):
             raise ValueError('Detailed report does not match confirmed boot')
         details=assemble_metrics(report,decoded)
         for row in details['spans']:

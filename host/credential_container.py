@@ -50,7 +50,8 @@ def execute_container(command, timeout, **options):
 
 def json_check(args, action, signature, bindings=(), extra=()):
     identity = image_identity(args)
-    command = base_command(args)+list(bindings)+['--entrypoint','python3',identity,
+    tool = Path(__file__).resolve().parents[1]/'docker/credential_tool.py'
+    command = base_command(args)+mount(tool,TOOL)+list(bindings)+['--entrypoint','python3',identity,
               TOOL,action,'--signature',signature,*extra]
     completed = execute_container(command,120,capture_output=True,text=True)
     if completed.returncode:
@@ -68,7 +69,8 @@ def json_check(args, action, signature, bindings=(), extra=()):
 
 
 def probe_container(args, scope, signature):
-    result = json_check(args,'probe','all' if scope=='all' else signature)
+    result = json_check(args,'probe','ml-dsa' if scope=='ml-dsa-a2' else
+                        'all' if scope=='all-a2' else scope if scope in ('all','ml-dsa') else signature)
     print('  Credential Docker image: '+result['image_id'])
     print('  Credential OpenSSL (Docker): '+result['openssl_version'])
     return result
@@ -77,11 +79,16 @@ def probe_container(args, scope, signature):
 def generate_container(args, source, destination, scope, signature):
     identity = image_identity(args)
     destination.parent.mkdir(parents=True,exist_ok=True)
+    generator = Path(__file__).with_name('build_signature_fixtures.py')
     command = base_command(args)+mount(source/'src/mtc','/encoder/src/mtc')+\
+              mount(generator,'/opt/stm32-lab/host/build_signature_fixtures.py')+\
               mount(destination.parent,'/output',False)+['--entrypoint','python3',identity,
               '/opt/stm32-lab/host/build_signature_fixtures.py','--mt-source','/encoder',
               '--output','/output/'+destination.name,'--openssl',OPENSSL,
-              '--signature','all' if scope=='all' else signature,'--container-image-id',identity]
+              '--signature','ml-dsa' if scope=='ml-dsa-a2' else
+              'all' if scope=='all-a2' else scope if scope in ('all','ml-dsa') else signature,
+              *(['--a2-coverage-pair'] if scope in ('ml-dsa-a2','all-a2') else []),
+              '--container-image-id',identity]
     return execute_container(command,1800)
 
 

@@ -6,6 +6,7 @@ from pathlib import Path
 
 PHASES = {
     'preparation_and_tls': ('time_ready', 'checks_end'),
+    'pre_handshake_setup': ('time_ready', 'connect_begin'),
     'tls_handshake': ('connect_begin', 'connect_end'),
     'ca_load': ('ca_load_begin', 'ca_load_end'),
     'authority_load': ('authority_begin', 'authority_end'),
@@ -65,11 +66,43 @@ def phase_windows(record, metadata, duration, adjustment=None):
     if type(hz) is not int or hz <= 0:
         raise ValueError('Missing MCU clock frequency')
     points = {}
+    repeats = {}
+    allowed_repeats = {'time_ready', 'authority_begin', 'authority_end',
+                       'connect_begin', 'local_free_begin', 'local_free_end'} if report.get('mode') in (17,18) else set()
+    if report.get('mode')==18:
+        allowed_repeats |= {'cert_begin','mtc_parse_begin','mtc_parse_end'}
     for point in report.get('points', []):
         name = point['event']
         if name in points:
-            raise ValueError('Ambiguous duplicate trace events')
-        points[name] = point
+            if name not in allowed_repeats or name in repeats:
+                raise ValueError('Ambiguous duplicate trace events')
+            repeats[name] = point
+        else:
+            points[name] = point
+    if report.get('mode') in (17,18):
+        if set(repeats) != allowed_repeats:
+            raise ValueError('Incomplete two-attempt trace')
+        sequence = (points['time_ready'], points['authority_begin'],
+                    points['authority_end'], points['connect_begin'],
+                    points['local_free_begin'], points['local_free_end'],
+                    repeats['time_ready'], repeats['authority_begin'],
+                    repeats['authority_end'], repeats['connect_begin'],
+                    points['connect_end'], repeats['local_free_begin'],
+                    repeats['local_free_end'])
+        points['authority_retry_begin'] = repeats['authority_begin']
+        points['authority_retry_end'] = repeats['authority_end']
+        points['connect_retry_begin'] = repeats['connect_begin']
+        points['initial_local_free_begin'] = points['local_free_begin']
+        points['initial_local_free_end'] = points['local_free_end']
+        points['local_free_begin'] = repeats['local_free_begin']
+        points['local_free_end'] = repeats['local_free_end']
+        if report.get('mode')==18:
+            points['initial_cert_begin']=points['cert_begin']
+            points['cert_begin']=repeats['cert_begin']
+            points['initial_mtc_parse_begin']=points['mtc_parse_begin']
+            points['initial_mtc_parse_end']=points['mtc_parse_end']
+            points['mtc_parse_begin']=repeats['mtc_parse_begin']
+            points['mtc_parse_end']=repeats['mtc_parse_end']
     if campaign_anchor is not None:
         if campaign_anchor.get('core_clock_hz') != hz:
             raise ValueError('MCU clock changed after the campaign anchor')
@@ -99,9 +132,25 @@ def phase_windows(record, metadata, duration, adjustment=None):
             value = Decimal(str(adjustment['offset_s'])) + Decimal(str(adjustment['scale'])) * value
         return value
 
+    if report.get('mode') in (17,18) and any(seconds(later) < seconds(earlier)
+                                        for earlier, later in zip(sequence, sequence[1:])):
+        raise ValueError('Out-of-order two-attempt trace')
+
     windows, unavailable = {}, {}
     end_of_samples = Decimal(str(duration))
-    for name, (begin, end) in PHASES.items():
+    phase_pairs = dict(PHASES)
+    if report.get('mode') in (17,18):
+        # tls_handshake starts at the first connect_begin and ends at the
+        # successful connect_end, including the retry setup between sessions.
+        phase_pairs['authority_load_retry'] = ('authority_retry_begin', 'authority_retry_end')
+        phase_pairs['initial_attempt_until_release'] = ('connect_begin', 'initial_local_free_end')
+        phase_pairs['initial_local_release_inclusive'] = ('initial_local_free_begin', 'initial_local_free_end')
+        phase_pairs['retry_tls_handshake'] = ('connect_retry_begin', 'connect_end')
+        phase_pairs['reconnect_transaction_inclusive'] = ('connect_begin', 'connect_end')
+        if report.get('mode')==18:
+            phase_pairs['initial_mtc_parse_policy_inclusive'] = ('initial_mtc_parse_begin','initial_mtc_parse_end')
+            phase_pairs['initial_landmark_proof'] = ('landmark_proof_begin','landmark_proof_end')
+    for name, (begin, end) in phase_pairs.items():
         if begin not in points or end not in points:
             continue
         first, last = seconds(points[begin]), seconds(points[end])
@@ -194,6 +243,9 @@ def analyze_phase_energy(record, metadata, path, duration):
         tls = phases.get('tls_handshake', {})
         result.update(status='ESTIMATED', phases=phases,
                       tls_energy_j=tls.get('energy_j'),
+                      tls_energy_scope=('Two-connection recovery from first connect_begin through successful connect_end'
+                                        if (record.get('client_verdict') or {}).get('mode') in (17,18) else
+                                        'Single TLS connection from connect_begin through connect_end'),
                       sample_interval_s=1 / metadata['sample_rate_hz'],
                       timing_note='Sample resolution is not absolute accuracy; trigger/code latency and clock drift remain uncalibrated')
     except (OSError, ValueError, TypeError, KeyError, ArithmeticError, csv.Error) as exc:

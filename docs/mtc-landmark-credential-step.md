@@ -111,6 +111,6 @@ The standalone instruction launcher is also available without loading the
 interactive menu or its evidence dependencies:
 
 ```sh
-./bin/stm32-phases
-./bin/stm32-phases --landmark-credential
+python3 host/landmark_phase_help.py
+python3 host/landmark_phase_help.py --landmark-credential
 ```

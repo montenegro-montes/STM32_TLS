@@ -45,6 +45,16 @@ class CredentialContainerTests(unittest.TestCase):
             self.assertTrue(any('target=/output' in value and 'readonly' not in value for value in mounts))
             self.assertFalse(destination.exists())
 
+    def test_combined_generation_requests_all_profiles_and_a2_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/'MT';(source/'src/mtc').mkdir(parents=True)
+            with patch('credential_container.require_local_image',return_value='sha256:pinned'), \
+                    patch('credential_container.subprocess.run',return_value=SimpleNamespace(returncode=0)) as run:
+                generate_container(self.settings(),source,root/'bundles/new','all-a2','ML-DSA-44')
+            command=run.call_args.args[0]
+            self.assertEqual(command[command.index('--signature')+1],'all')
+            self.assertIn('--a2-coverage-pair',command)
+
     def test_key_check_exports_no_private_bytes_and_requires_matching_public_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             key=Path(tmp)/'server-key.pem';key.write_text('synthetic private data')

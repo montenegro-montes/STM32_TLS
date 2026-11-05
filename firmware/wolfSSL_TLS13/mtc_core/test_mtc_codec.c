@@ -12,7 +12,11 @@ volatile uint32_t mtc_codec_failure_phase = 0, mtc_codec_failure_vector = 0, mtc
 volatile int mtc_codec_result = -999, mtc_codec_expected = -999, mtc_codec_actual = -999;
 volatile int mtc_codec_merkle_result = -999;
 /* Explicit test-only BSS, avoiding large automatic arrays on the target. */
-static uint8_t output[MTC_MERKLE_MAX_ENTRY_BYTES], roundtrip[MTC_CODEC_MAX_PROOF];
+/* The roundtrip buffer holds only the bundled proof vectors, not an arbitrary wire proof. */
+_Static_assert(sizeof(cp1)<=sizeof(cp0) && sizeof(cp2)<=sizeof(cp0) &&
+               sizeof(cp3)<=sizeof(cp0) && sizeof(cp4)<=sizeof(cp0),
+               "Update offline roundtrip capacity for larger proof vectors");
+static uint8_t output[MTC_MERKLE_MAX_ENTRY_BYTES], roundtrip[sizeof(cp0)];
 static MtcProofView parsed;
 static MtcLogEntryView parsed_entry;
 

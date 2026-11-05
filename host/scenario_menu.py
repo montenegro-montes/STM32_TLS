@@ -24,7 +24,7 @@ from landmark_phase_help import phase_instructions, mtc_landmark_credential_inst
 from evidence import PacketCapture, stamp, snapshot_attempt
 from mtc_key_lookup import find_matching_source_key
 from uart_frames import trace_complete
-from pcap_audit import audit_pcap
+from pcap_audit import audit_pcap, audit_pcap_reconnect
 from x509_fixture_manager import ensure_suite
 from pcap_layout import capture_directory, index_legacy_pcaps, link_attempt_keylog
 from artifact_reset import artifact_entries, clear_artifacts
@@ -47,8 +47,13 @@ SCENARIOS = [
     ('MTC landmark / P-256', 'mtc-landmark', 'P-256', 'valid', None, None),
     ('MTC landmark / hybrid', 'mtc-landmark', 'SecP256r1MLKEM768', 'valid', None, None),
     ('Classical X.509 / X25519MLKEM768', 'x509', 'X25519MLKEM768', 'valid', None, None),
-    ('MTC standalone / X25519MLKEM768', 'mtc-standalone', 'X25519MLKEM768', 'valid', None, None),
+    ('MTC A4 direct Standalone / X25519MLKEM768', 'mtc-standalone', 'X25519MLKEM768', 'valid', None, None),
     ('MTC landmark / X25519MLKEM768', 'mtc-landmark', 'X25519MLKEM768', 'valid', None, None),
+    ('Historical configured Landmark absence / X25519MLKEM768', 'mtc-landmark-unavailable', 'X25519MLKEM768', 'valid', None, None),
+    ('MTC recovery, two connections / X25519MLKEM768', 'mtc-reconnect', 'X25519MLKEM768', 'valid', None, None),
+    ('MTC A2 coverage, two connections / X25519MLKEM768', 'mtc-coverage-reconnect', 'X25519MLKEM768', 'valid', None, None),
+    ('MTC A1.1 expired local Landmark / X25519MLKEM768', 'mtc-landmark-expired', 'X25519MLKEM768', 'valid', None, None),
+    ('MTC A1.2 corrupted local Landmark / X25519MLKEM768', 'mtc-landmark-corrupted', 'X25519MLKEM768', 'valid', None, None),
 ]
 
 
@@ -191,8 +196,8 @@ class Bridge:
     def pause_sessions(self):
         self.control.revoke()
 
-    def allow_one_session(self, attempt_id, boot_id, deadline):
-        self.control.issue(attempt_id, boot_id, deadline)
+    def allow_one_session(self, attempt_id, boot_id, deadline, allow_retry=False):
+        self.control.issue(attempt_id, boot_id, deadline, allow_retry=allow_retry)
         self.last_status = 'Permission issued for this attempt and boot only'
 
     def stop(self):
@@ -396,9 +401,20 @@ def choose_elf():
 
 
 def associate_client_report(record, scenario):
+    retry_events = [event for event in record['bridge_events']
+                    if event.get('event') == 'retry_rearmed' and
+                    event.get('previous_boot_id') == record['confirmed_boot_id']]
+    if scenario is not None and scenario[1] in ('mtc-reconnect','mtc-coverage-reconnect'):
+        if len(retry_events) != 1:
+            record['client_report_error'] = 'Expected exactly one bounded retry'
+            return
+        report_boot = retry_events[0]['next_boot_id']
+        record['retry_boot_id'] = report_boot
+    else:
+        report_boot = record['confirmed_boot_id']
     reports = [event['report'] for event in record['bridge_events']
                if event.get('event') == 'client_report' and
-               event['report'].get('boot_id') == record['confirmed_boot_id']]
+               event['report'].get('boot_id') == report_boot]
     if not reports:
         return
     if len(reports) != 1:
@@ -408,7 +424,9 @@ def associate_client_report(record, scenario):
         record['client_report_error'] = 'Missing scenario context for UART report association'
         return
     expected_mode = {'x509': 2, 'mtc-standalone': 9,
-                     'mtc-landmark': 13}.get(scenario[1])
+                     'mtc-landmark': 13, 'mtc-landmark-unavailable': 16, 'mtc-reconnect': 17,
+                     'mtc-coverage-reconnect': 18,
+                     'mtc-landmark-expired': 19, 'mtc-landmark-corrupted': 20}.get(scenario[1])
     if scenario[1] == 'x509' and scenario[2] in ('SecP256r1MLKEM768', 'X25519MLKEM768'):
         expected_mode = 3
     expected_group = {'P-256': 1, 'SecP256r1MLKEM768': 2, 'X25519MLKEM768': 3}[scenario[2]]
@@ -422,6 +440,15 @@ def associate_client_report(record, scenario):
     if mismatches:
         record['client_report_error'] = 'UART report mismatch: ' + '; '.join(mismatches)
         return
+    diagnostics = [event['report'] for event in record['bridge_events']
+                   if event.get('event') == 'client_uart_diagnostics' and
+                   event.get('attempt_id') == record['attempt_id'] and
+                   event.get('report', {}).get('boot_id') == report['boot_id'] and
+                   event.get('report', {}).get('session_id') == report['session_id']]
+    record['uart_diagnostics'] = (dict(status='AVAILABLE', **diagnostics[0])
+                                  if len(diagnostics) == 1 else
+                                  dict(status='UNAVAILABLE' if diagnostics else 'NOT_REPORTED',
+                                       reason='Duplicate reports' if diagnostics else 'No matching UART snapshot'))
     record['client_verdict'] = report
     record['target_trace'] = report['points']
     record['target_trace_complete'] = trace_complete(report)
@@ -595,9 +622,18 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                     break
             completed_target_attempt = any(e.get('event') in ('client_report','campaign_result')
                                            for e in bridge.attempt_events(attempt_id))
-            if granted and state['boot_id'] != record['confirmed_boot_id'] and not completed_target_attempt:
-                record['outcome'] = 'unexpected_reset'
-                print('\n  New boot during an active attempt. The attempt is invalidated.')
+            valid_retry_boot = bool(scenario and scenario[1] in ('mtc-reconnect','mtc-coverage-reconnect') and
+                any(e.get('event')=='retry_rearmed' and
+                    e.get('next_boot_id')==state['boot_id'] for e in
+                    bridge.attempt_events(attempt_id)))
+            if (granted and state['boot_id'] != record['confirmed_boot_id'] and
+                    not valid_retry_boot and not completed_target_attempt):
+                if scenario and scenario[1] in ('mtc-reconnect','mtc-coverage-reconnect') and state['boot_id'] is None:
+                    record['outcome'] = 'runtime_ready_before_second_tls'
+                    print('\n  Firmware returned to runtime READY before the second TLS session.')
+                else:
+                    record['outcome'] = 'unexpected_reset'
+                    print('\n  New boot during an active attempt. The attempt is invalidated.')
                 break
             if ready_at is not None and not granted and runtime_choice is not None:
                 state = bridge.snapshot()
@@ -682,7 +718,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                         selected.get('hardware_trigger', False) == power_start.hardware and
                         state.get('boot_monotonic') is not None and
                         state['boot_monotonic'] >= selected['monotonic']):
-                    bridge.allow_one_session(attempt_id, state['boot_id'], deadline)
+                    bridge.allow_one_session(attempt_id, state['boot_id'], deadline,
+                        **({'allow_retry': True} if scenario and scenario[1] in ('mtc-reconnect','mtc-coverage-reconnect') else {}))
                     record['confirmed_boot_id'] = state['boot_id']
                     record['runtime_selection_ack'] = selected
                     record['permission_issued_monotonic'] = time.monotonic()
@@ -713,7 +750,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                     if process.poll() is not None or time.monotonic() >= deadline:
                         record['outcome'] = 'server_exited_before_permission'
                         break
-                    bridge.allow_one_session(attempt_id, state['boot_id'], deadline)
+                    bridge.allow_one_session(attempt_id, state['boot_id'], deadline,
+                        **({'allow_retry': True} if scenario and scenario[1] in ('mtc-reconnect','mtc-coverage-reconnect') else {}))
                     record['confirmed_boot_id'] = state['boot_id']
                     record['permission_issued_monotonic'] = time.monotonic()
                     granted = True
@@ -777,10 +815,13 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
             time.sleep(1.5)
         record['pcap'] = capture.stop()
         if record['bridge_evidence_finalized'] and record['pcap']['complete']:
-            record['pcap']['byte_audit'] = audit_pcap(
+            auditor = audit_pcap_reconnect if scenario and scenario[1] in ('mtc-reconnect','mtc-coverage-reconnect') else audit_pcap
+            record['pcap']['byte_audit'] = auditor(
                 record['pcap']['path'], record['bridge_evidence'], attempt_id)
         if (record['pcap']['complete'] and
-            record['pcap'].get('byte_audit', {}).get('status') != 'matched'):
+            record['pcap'].get('byte_audit', {}).get('status') not in
+                (('matched', 'matched_with_aborted_tail') if scenario and
+                 scenario[1] in ('mtc-reconnect','mtc-coverage-reconnect') else ('matched',))):
             record['pcap']['complete'] = False
         if not record['bridge_evidence_finalized'] and record['outcome'] == 'server_completed':
             record['outcome'] = 'capture_incomplete'
@@ -809,7 +850,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
             if errors:
                 record['outcome'] = 'transport_error'
                 record['transport_error'] = errors[-1].get('reason')
-            elif (record['confirmed_boot_id'] != bridge.snapshot()['boot_id'] and
+            elif ((record.get('retry_boot_id') or record['confirmed_boot_id']) !=
+                  bridge.snapshot()['boot_id'] and
                   not (campaign_mode and any(e.get('event') == 'campaign_result'
                                              for e in record['bridge_events']))):
                 record['outcome'] = 'unexpected_reset'
@@ -840,8 +882,9 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
     if audit:
         field('PCAP byte audit', audit['status'])
         if audit['status'] == 'mismatch':
-            for direction, values in audit['directions'].items():
-                field(direction + ' missing', values['missing_pcap_bytes'])
+            for connection in audit.get('connections', (audit,)):
+                for direction, values in connection['directions'].items():
+                    field(direction + ' missing', values['missing_pcap_bytes'])
     if record['tls_keylog'] and record['tls_keylog']['bytes']:
         field('TLS key log', record['tls_keylog'].get('pcap_neighbor',
                                                   record['tls_keylog']['path']))
@@ -851,6 +894,13 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
     if verdict:
         field('Client result code', verdict['result'])
         field('Trace events', len(verdict['points']))
+        diagnostic = record.get('uart_diagnostics') or {}
+        if diagnostic.get('status') == 'AVAILABLE':
+            field('UART first fault', diagnostic['first_fault'])
+            field('UART RX overflow', diagnostic['overflow_count'])
+            field('UART HAL error mask', hex(diagnostic['hal_error']))
+            field('UART RX peak / usable bytes', str(diagnostic['rx_high_water'])+' / '+str(diagnostic['rx_capacity']-1))
+            field('UART framing / stale frames', str(diagnostic['framing_errors'])+' / '+str(diagnostic['stale_frames']))
     return record, cancelled
 
 
@@ -1125,6 +1175,9 @@ def run_mtc_launcher(command, bridge, lock, list_ports):
 
 
 def mtc_launcher_command(scenario, args, key, elf):
+    if scenario[1] in ('mtc-landmark-unavailable', 'mtc-reconnect', 'mtc-coverage-reconnect',
+                       'mtc-landmark-expired', 'mtc-landmark-corrupted'):
+        raise ValueError('Server-pair cases require stm32-measure with pinned fixtures')
     landmark = scenario[1] == 'mtc-landmark'
     command = [sys.executable, str(ROOT / 'host/mtc_network_run.py'),
                '--group', scenario[2], '--elf', str(elf.resolve()),
@@ -1178,6 +1231,11 @@ def reset_artifacts_without_board(artifacts):
 
 
 def launch_mtc_network(scenario, args, bridge, lock, list_ports):
+    if scenario[1] in ('mtc-landmark-unavailable', 'mtc-reconnect', 'mtc-coverage-reconnect',
+                       'mtc-landmark-expired', 'mtc-landmark-corrupted'):
+        choice = {'mtc-landmark-unavailable':14,'mtc-reconnect':15,'mtc-coverage-reconnect':16,
+                  'mtc-landmark-expired':17,'mtc-landmark-corrupted':18}[scenario[1]]
+        raise ValueError(f'Use stm32-measure --scenario-choice {choice} with a pinned signature bundle')
     landmark = scenario[1] == 'mtc-landmark'
     group = scenario[2]
     mtc_network_instructions('landmark' if landmark else 'standalone', group)
@@ -1387,6 +1445,10 @@ def main():
             elif choice in ('7', '8', '9', '10'):
                 launch_mtc_network(SCENARIOS[int(choice)-1], args, bridge, lock,
                                    list_ports)
+            elif choice in ('14', '15'):
+                print('  This paired-credential case runs through stm32-measure '
+                      '--scenario-choice ' + choice + ' with a pinned signature bundle.')
+                ask('  [Enter] Return to scenarios: ')
             elif choice == 'h':
                 phase_instructions()
                 ask('\n  [Enter] Return to scenarios: ')

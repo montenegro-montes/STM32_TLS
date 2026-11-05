@@ -23,6 +23,56 @@ class PhaseEnergyTests(unittest.TestCase):
         self.assertIsNone(missing['signature_verify_api@0000']['energy_j'])
         self.assertIn('resolution',missing['signature_verify_api@0000']['reason'])
 
+    def test_reconnect_trace_separates_two_connections_and_releases(self):
+        record, metadata = self.records()
+        metadata['sample_rate_hz'] = 10000
+        report = record['client_verdict']
+        report['mode'] = 17
+        report['points'] = [dict(event=name, target_tick_ms=ms,
+                                 target_cycle32=ms * 1000)
+            for name, ms in (('energy_sync', 0), ('time_ready', 1),
+                             ('authority_begin', 1), ('authority_end', 3),
+                             ('connect_begin', 3), ('local_free_begin', 4),
+                             ('local_free_end', 5), ('time_ready', 6),
+                             ('authority_begin', 6), ('authority_end', 8),
+                             ('connect_begin', 8), ('connect_end', 11),
+                             ('checks_end', 12), ('local_free_begin', 13),
+                             ('local_free_end', 14))]
+        windows, _ = phase_windows(record, metadata, 0.016)
+        self.assertEqual(windows['tls_handshake'],
+                         (Decimal('0.003'), Decimal('0.011')))
+        self.assertEqual(windows['reconnect_transaction_inclusive'], windows['tls_handshake'])
+        self.assertEqual(windows['initial_attempt_until_release'],
+                         (Decimal('0.003'), Decimal('0.005')))
+        self.assertEqual(windows['retry_tls_handshake'],
+                         (Decimal('0.008'), Decimal('0.011')))
+        self.assertEqual(windows['local_release_inclusive'],
+                         (Decimal('0.013'), Decimal('0.014')))
+        self.assertEqual(windows['authority_load'],
+                         (Decimal('0.001'), Decimal('0.003')))
+        self.assertEqual(windows['authority_load_retry'],
+                         (Decimal('0.006'), Decimal('0.008')))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'current.csv'
+            with path.open('w', newline='') as output:
+                writer = csv.writer(output)
+                writer.writerow(('record_id', 'time_s', 'current_a', 'voltage_reference_v'))
+                for index in range(161):
+                    writer.writerow((index, index / 10000, 1, 2))
+            result = analyze_phase_energy(record, metadata, path, 0.016)
+        self.assertEqual(result['status'], 'ESTIMATED')
+        self.assertAlmostEqual(result['tls_energy_j'], 0.016)
+        self.assertIn('Two-connection recovery', result['tls_energy_scope'])
+        report['points'].append(dict(event='connect_begin', target_tick_ms=15,
+                                     target_cycle32=15000))
+        with self.assertRaisesRegex(ValueError, 'Ambiguous duplicate'):
+            phase_windows(record, metadata, 0.016)
+        report['points'].pop()
+        report['points'][7]['target_tick_ms'] = 2
+        report['points'][7]['target_cycle32'] = 2000
+        with self.assertRaisesRegex(ValueError, 'Out-of-order two-attempt'):
+            phase_windows(record, metadata, 0.016)
+
     def test_explicit_clock_mapping_preserves_original_windows(self):
         record,metadata=self.records()
         original,_=phase_windows(record,metadata,0.005)

@@ -53,7 +53,23 @@ class SignatureSetupTests(unittest.TestCase):
                     patch('signature_setup.generate_container') as generate,redirect_stdout(io.StringIO()):
                 self.assertFalse(prepare_credentials(args,root,'all'))
             self.assertEqual(seen[0],'P-256/SHA-256')
-            self.assertEqual(len(seen),18)
+            from signature_profiles import PROFILES
+            self.assertEqual(len(seen),len(PROFILES))
+            generate.assert_not_called()
+
+    def test_ml_dsa_scope_prepares_exactly_three_pair_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);args=self.settings(root);seen=[]
+            def validate(settings):
+                seen.append(settings.signature)
+                return ('unused',{'files':{'trust.bin':'pinned'},
+                                  'server_pair_checkpoint_range':'exact'},None)
+            with patch('signature_setup.local_credentials',side_effect=validate), \
+                    patch('signature_setup.remember_bundle'), \
+                    patch('signature_setup.generate_container') as generate,redirect_stdout(io.StringIO()):
+                self.assertFalse(prepare_credentials(args,root,'ml-dsa'))
+            self.assertEqual(seen,['ML-DSA-44','ML-DSA-65','ML-DSA-87'])
+            self.assertEqual(args.signature,'ML-DSA-44')
             generate.assert_not_called()
 
     def test_selected_p256_uses_the_same_container_generator(self):
@@ -145,8 +161,8 @@ class DepthPreparationTests(unittest.TestCase):
         with patch('signature_setup.selected_fixture',return_value=(Path('/profile'),{},None)), \
                 patch('x509_depths.ensure_depth') as ensure,redirect_stdout(io.StringIO()):
             prepare_x509_depths(args,Path('/root'),PROFILES)
-        self.assertEqual(ensure.call_count,18*3)
-        self.assertEqual([call.args[3] for call in ensure.call_args_list], [2,3,4]*18)
+        self.assertEqual(ensure.call_count,len(PROFILES)*3)
+        self.assertEqual([call.args[3] for call in ensure.call_args_list], [2,3,4]*len(PROFILES))
         self.assertEqual(args.signature,'original')
 
     def test_failed_depth_generation_restores_selection(self):

@@ -46,9 +46,12 @@ def recorded_fixture_folder(record, case):
         except (IndexError,ValueError,TypeError):raise ValueError('Invalid recorded X.509 depth')
     if case=='x509' and depth not in (None,2):
         raise ValueError('X.509 depth sidecar path is missing; refusing to assume D=2')
-    if case not in ('x509','mtc-standalone','mtc-landmark'):
+    if case not in ('x509','mtc-standalone','mtc-landmark','mtc-landmark-unavailable','mtc-reconnect','mtc-coverage-reconnect',
+                    'mtc-landmark-expired','mtc-landmark-corrupted'):
         raise ValueError('Unknown signature fixture case')
-    return Path(prepared['signature_bundle'])/case
+    return (Path(prepared['signature_bundle']) if case in ('mtc-landmark-unavailable','mtc-reconnect','mtc-coverage-reconnect',
+                                                           'mtc-landmark-expired','mtc-landmark-corrupted')
+            else Path(prepared['signature_bundle'])/case)
 
 
 def analysis_fixture(record, fixtures, case):
@@ -64,7 +67,9 @@ def analysis_fixture(record, fixtures, case):
     selection = profile(prepared.get('signature'))
     if manifest.get('signature_id') != selection.id or manifest.get('signature_profile') != selection.name:
         raise ValueError('Signature profile identity mismatch')
-    expected = folder/('x509' if case == 'x509' else case)
+    expected = (folder if case in ('mtc-landmark-unavailable','mtc-reconnect','mtc-coverage-reconnect',
+                                   'mtc-landmark-expired','mtc-landmark-corrupted') else
+                folder/('x509' if case == 'x509' else case))
     if case=='x509' and prepared.get('x509_fixture_folder'):
         expected=Path(prepared['x509_fixture_folder'])
         raw_depth=(expected/'verification_certs/manifest.json').read_bytes()

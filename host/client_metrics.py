@@ -16,7 +16,10 @@ OPERATIONS = dict(enumerate((
     'ephemeral_setup', 'context_configure', 'session_configure', 'uart_tx_drain',
     'x509_identity_or_key_constraints', 'transcript_hash_update',
     'signature_verify_dispatch', 'mtc_authority_hash', 'mtc_signature_import_hash_verify',
-    'uart_rx_wire_total', 'uart_tx_wire_total'), 1))
+    'uart_rx_wire_total', 'uart_tx_wire_total', 'x25519_keygen',
+    'x25519_shared_secret', 'client_hello_build_send', 'process_reply',
+    'server_hello_processing', 'encrypted_extensions_processing',
+    'uart_frame_receive', 'uart_pending_copy', 'uart_tx_blocking'), 1))
 
 
 def disjoint_duration_ns(spans):
@@ -50,7 +53,10 @@ def parse_metrics(payload):
                          operation=OPERATIONS[kind], algorithm_code=algorithm,
                          certificate_position=None if position == 65535 else position,
                          api_result=result, verification_valid=bool(flags & 4) if flags & 2 else None,
-                         closed=bool(flags & 1), bytes=size if kind in (21, 22, 23, 34, 35) else None,
+                         closed=bool(flags & 1), bytes=size if OPERATIONS[kind] in (
+                             'uart_frame_send', 'application_send', 'application_receive',
+                             'uart_rx_wire_total', 'uart_tx_wire_total',
+                             'uart_pending_copy') else None,
                          start=dict(target_tick_ms=tick, target_cycle32=cycle),
                          end=dict(target_tick_ms=end_tick, target_cycle32=end_cycle)))
     return dict(version=1, boot_id=payload[:8].hex(), session_id=payload[8:16].hex(),
@@ -146,7 +152,7 @@ def assemble_metrics(report, fragments):
             state=('AVAILABLE' if all(row['status']=='AVAILABLE' for row in observed) else 'UNAVAILABLE')
             reason='Observed calls; see per-invocation timing/results'
         elif (operation.startswith('mlkem_') and report.get('group')==1 or
-              operation.startswith('x509_') and report.get('mode') in (9,13) or
+              operation.startswith('x509_') and report.get('mode') in (9,13,16,17,18,19,20) or
               operation.startswith('mtc_') and report.get('mode') in (1,2,3)):
             state,reason='NOT_APPLICABLE','Not applicable to this credential/group path'
         else:

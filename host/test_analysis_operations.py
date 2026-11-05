@@ -43,6 +43,14 @@ class OperationAnalysisTests(unittest.TestCase):
         self.assertEqual(details['status'],'AVAILABLE')
         self.assertEqual(details['tls_bytes_sent'],500)
 
+    def test_retry_details_use_second_confirmed_boot(self):
+        record = self.record([metric_fixtures.row()])
+        record['confirmed_boot_id'] = 'ff' * 8
+        record['retry_boot_id'] = record['client_verdict']['boot_id']
+        self.assertEqual(read_details(record)['status'], 'AVAILABLE')
+        record['retry_boot_id'] = 'ee' * 8
+        self.assertEqual(read_details(record)['status'], 'UNAVAILABLE')
+
     def test_other_attempt_boot_and_bad_parent_fail_closed(self):
         for problem in ('attempt','boot','parent'):
             with self.subTest(problem=problem):

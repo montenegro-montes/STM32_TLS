@@ -19,7 +19,7 @@ static MtcLandmarkStore good,store;
 static MtcLandmarkEvidence evidence;
 static MtcProofView parsed;
 static uint8_t entry[MTC_MERKLE_MAX_ENTRY_BYTES],bad_entry[MTC_MERKLE_MAX_ENTRY_BYTES+1];
-static uint8_t wire[MTC_LANDMARK_MAX_MTS1+1],bad_proof[MTC_CODEC_MAX_PROOF];
+static uint8_t wire[MTC_LANDMARK_MAX_MTS1+1],bad_proof[sizeof(lm_proof)];
 static uint8_t id[MTC_LANDMARK_MAX_ID];
 static void check(int actual,int expected)
 {
