@@ -48,7 +48,7 @@ APP = (('Send 1000 B (application)','app_send','#C66D4C'),
 PREP_COMPONENTS = (
     ('CA / authority load','credential_load','#496985'),
     ('Landmark import','landmark_import','#6A9D78'),
-    ('X.509 verification outside load','x509_verify_outside_load','#C28C4E'),
+    ('Trust-anchor signature verification','x509_verify_outside_load','#C28C4E'),
     ('Other preparation and gaps','other_preparation','#C9D0D8'),
 )
 PREP_FIGURE_COMPONENTS = (
@@ -308,6 +308,27 @@ def save(fig,out,name):
     plt.close(fig)
 
 
+def group_detailed_handshake(rows):
+    """Combine exclusive audited intervals per observation before averaging."""
+    groups = {
+        'g_certificate': ('certificate_processing_inclusive',),
+        'g_certificate_verify': ('certificate_verify_processing',),
+        'g_key_establishment': ('mlkem_decaps', 'x25519_shared_secret', 'hkdf'),
+        'g_record_io': ('record_decrypt', 'tls_send_callback', 'tls_receive_callback'),
+        'g_hello_finished': ('client_hello_remaining', 'server_hello_remaining',
+                             'encrypted_extensions_remaining', 'process_reply_remaining',
+                             'server_finished_processing', 'client_finished_build_send'),
+    }
+    for row in rows:
+        for target, operations in groups.items():
+            # Some of the newer message spans are absent in older audits.
+            row[target] = sum(row['d_'+operation] for operation in operations
+                              if 'd_'+operation in row)
+        grouped_B = sum(row[target] for target in groups) + row['d_unattributed_B']
+        if abs(grouped_B - row['B']) > 1e-8:
+            raise ValueError(f"{row['attempt_id']}: grouped B does not reconstruct")
+
+
 def stacked(rows,level,out,detailed=False):
     sigs,groups,cases=grouped(rows)
     fig,ax=plt.subplots(figsize=(15.5,8.4))
@@ -316,13 +337,19 @@ def stacked(rows,level,out,detailed=False):
     fig.text(.5,.965,f'TLS Handshake and 1000-byte transfer · Level {roman_level}',fontsize=18,weight='bold',ha='center',va='top')
   #  fig.text(.08,.925,subtitle,fontsize=10.2,color='#4A5A68',ha='left',va='top')
     if detailed:
-        components=[(label,'d_'+key,color) for label,key,color in FIVE+EXTRA]
-        components += [(label,'d_'+key,color) for label,key,color in NEW_B
-                       if 'd_'+key in rows[0]]
-        components.append(('Unattributed in B','d_unattributed_B','#C9D0D8'))
+        group_detailed_handshake(rows)
+        components = [
+            ('Certificate', 'g_certificate', '#3D70A3'),
+            ('CertificateVerify', 'g_certificate_verify', '#E39A45'),
+            ('Hybrid key establishment', 'g_key_establishment', '#53A07A'),
+            ('TLS record and I/O', 'g_record_io', '#A63365'),
+            ('Hello, extensions and Finished', 'g_hello_finished', '#A575B5'),
+            ('Unattributed handshake', 'd_unattributed_B', '#C9D0D8'),
+            ('Application data (1000 B each way)', 'app_total', '#C66D4C'),
+        ]
     else:
         components=list(FIVE)+[('Other B intervals','other_B','#C9D0D8')]
-    components+=list(APP)
+        components+=list(APP)
     maximum=max((r['B']+r['app_total'])*1000 for r in rows)
     ymax=math.ceil(maximum*1.14/50)*50
     axes_style(fig,ax,sigs,ymax,cases)
@@ -335,7 +362,7 @@ def stacked(rows,level,out,detailed=False):
             for label,key,color in components:
                 value=stats.mean(r[key]*1000 for r in group)
                 ax.bar(x,value,.29,bottom=bottom,color=color,edgecolor='white',linewidth=.4,
-                       label=label if i==0 and j==0 and key!='d_unattributed_B' else None)
+                       label=label if i==0 and j==0 and not (detailed and key=='d_unattributed_B') else None)
                 bottom+=value
                 if key in ('other_B','d_unattributed_B'):
                     if abs(bottom-b_mean)>1e-7: raise ValueError('B stack mismatch')
@@ -344,7 +371,7 @@ def stacked(rows,level,out,detailed=False):
             if abs(bottom-stats.mean(totals))>1e-7: raise ValueError('Total stack mismatch')
             ax.errorbar(x,bottom,yerr=stats.stdev(totals),fmt='none',color='#25323D',capsize=3,linewidth=1)
             ax.text(x,bottom+ymax*.014,f'{bottom:.1f}'.replace('.',','),ha='center',fontsize=9.2)
-    fig.legend(loc='upper center',bbox_to_anchor=(.5,.885),ncol=6 if len(components)>12 else 5,
+    fig.legend(loc='upper center',bbox_to_anchor=(.5,.885),ncol=3 if detailed else 5,
                frameon=False,fontsize=8.8 if len(components)>12 else 9.1,
                columnspacing=1.0,handlelength=1.5)
     #fig.text(.08,.045,'The dark line marks the end of B. The upper segments are application send and receive, after the handshake.',
