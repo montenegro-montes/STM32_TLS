@@ -62,7 +62,17 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
     args.campaign = campaign
     # Reuse verified key identity only within this campaign and unchanged bytes.
     args.campaign_key_checks = {}
-    args.campaign_container = CampaignContainer()
+    network_lab = None
+    if getattr(args, 'network_mtu', None) is not None:
+        from mtu_rtt_lab import NetworkLab
+        network_lab = NetworkLab(args.network_mtu, args.network_rtt_ms,
+                                 args.network_tools_image, directory / 'server-link')
+        report['network_condition'] = dict(mtu_bytes=args.network_mtu,
+            configured_rtt_ms=args.network_rtt_ms,
+            half_delay_each_direction_ms=args.network_rtt_ms / 2,
+            network_tools_image=args.network_tools_image,
+            boundary='proxy-to-server Docker network; host loopback PCAP is a separate TCP leg')
+    args.campaign_container = CampaignContainer(network_lab)
     args.runtime_power_capture = None
     args.auto_reset = False
     args.sync_gpio = False  # Per-attempt legacy acquisition is disabled; campaign owns capture.
@@ -73,6 +83,8 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
     rows = report['results']
     adjustment=None
     try:
+        if network_lab is not None:
+            network_lab.start()
         if getattr(args,'sync_calibration',None) is not None:
             from sync_adjustment import load_adjustment
             adjustment,raw=load_adjustment(args.sync_calibration,args.meter_rate)
@@ -83,6 +95,8 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
         (directory / 'firmware.elf').chmod(0o600)
         report['firmware_sha256'] = hashlib.sha256((directory / 'firmware.elf').read_bytes()).hexdigest()
         names = ['host/campaign_protocol.py', 'host/campaign_run.py', 'host/runtime_control.py',
+                 'host/mtu_rtt_lab.py', 'host/mtu_rtt_proxy.py',
+                 'host/mtu_rtt_configure.py', 'host/mtu_rtt_segments.py',
                  'firmware/wolfSSL_TLS13/Core/Src/main.c',
                  'firmware/wolfSSL_TLS13/Core/Inc/user_settings.h',
                  'firmware/wolfSSL_TLS13/mtc_core/mtc_network_client.c',
@@ -127,11 +141,27 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
                     preparation.get('x509_depth')!=report['x509_depth'] or
                     preparation.get('x509_omit_intermediate')!=report['x509_omit_intermediate']):
                 raise ValueError('Signature/depth changed within campaign; refusing mixed results')
+            if network_lab is not None:
+                network_lab.prepare_server(name)
+                report['network_condition']['proxy_interface'] = network_lab.proxy_interface
+                report['network_condition']['proxy_qdisc'] = network_lab.proxy_qdisc
+                report['network_condition']['server_qdisc'] = network_lab.server_qdisc
+                if network_lab.rtt_probe is not None:
+                    report['network_condition']['rtt_probe'] = network_lab.rtt_probe
             phase = 'warmup' if index < args.warmups else 'measured'
             print(f'  Campaign {campaign_id}: {phase} index {index} (no retries).')
             power.check()
-            attempt, cancelled = execute_attempt(command, name, attempt_id, index+1, args,
-                                                 directory, bridge, results, scenario, preparation=preparation)
+            server_link_pcap = network_lab.start_capture(name, attempt_id) if network_lab is not None else None
+            try:
+                attempt, cancelled = execute_attempt(command, name, attempt_id, index+1, args,
+                                                     directory, bridge, results, scenario, preparation=preparation)
+            finally:
+                if network_lab is not None:
+                    network_lab.stop_capture()
+            if server_link_pcap is not None:
+                attempt['server_link_pcap'] = str(server_link_pcap)
+                attempt['network_condition'] = report['network_condition']
+                atomic_text(directory/(attempt_id+'-host.json'), json.dumps(attempt, indent=2)+'\n')
             report['attempts'].append(dict(attempt_id=attempt_id, index=index, phase=phase,
                                            host_outcome=attempt.get('outcome'), preparation=preparation))
             if attempt.get('outcome') in ('host_error','campaign_rejected') and not events(bridge,campaign_id,'campaign_ack'):
@@ -151,6 +181,10 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
                     row['signature_profile']=selection.name
                     row['x509_depth']=report['x509_depth']
                     row['x509_omit_intermediate']=report['x509_omit_intermediate']
+                    if network_lab is not None:
+                        row.update(network_mtu_bytes=args.network_mtu,
+                                   network_rtt_ms=args.network_rtt_ms,
+                                   server_link_pcap=str(server_link_pcap))
                     if row['phase'] != phase or row['scenario_choice'] != args.runtime_choice:
                         raise ValueError('Target result does not match the requested scenario/phase')
                     rows.append(row)
@@ -205,6 +239,12 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
             print('  Campaign container cleanup failed: '+str(exc))
         finally:
             args.campaign_container = None
+        if network_lab is not None:
+            try:
+                network_lab.stop()
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                report.update(status='host-error', network_cleanup_error=str(exc))
+                print('  Network laboratory cleanup failed: '+str(exc))
         bridge.stop()
         report['power'] = power.stop()
         report['energy_status'] = power.info['status']
@@ -256,6 +296,8 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
                        'duration_cycles','core_clock_hz','duration_cycle_estimate_ms','timing_unit','timing_scope',
                        'signature_profile','x509_depth','x509_omit_intermediate','tls_energy_estimated_j','phase_energy_status']
             columns+=['tls_energy_adjusted_estimated_j','phase_energy_adjusted_status']
+            if network_lab is not None:
+                columns+=['network_mtu_bytes','network_rtt_ms','server_link_pcap']
             writer = csv.DictWriter(output, columns, extrasaction='ignore')
             writer.writeheader();writer.writerows(rows)
         field('Campaign status', report['status'])

@@ -1,0 +1,4 @@
+FROM alpine:3.20
+RUN apk add --no-cache iproute2 tcpdump python3 ethtool iputils
+COPY host/mtu_rtt_proxy.py /opt/stm32-mtu/proxy.py
+COPY host/mtu_rtt_configure.py /opt/stm32-mtu/configure.py

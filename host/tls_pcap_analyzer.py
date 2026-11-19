@@ -15,7 +15,7 @@ from acquisition_analysis import analyze_acquisition, print_acquisition
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ('frame.number', 'frame.time_epoch', 'frame.len', 'ip.len',
-          'tcp.stream', 'tcp.srcport', 'tcp.dstport', 'tcp.seq', 'tcp.len',
+          'tcp.stream', 'tcp.srcport', 'tcp.dstport', 'tcp.seq', 'tcp.ack', 'tcp.len',
           'tcp.flags.syn', 'tcp.flags.ack',
           'tls.handshake.type', 'tls.handshake.length', 'tls.handshake.random',
           'tls.handshake.extensions_key_share_group',
@@ -43,13 +43,15 @@ def keylog_randoms(path):
     return randoms, labels
 
 
-def extract(pcap, keylog):
+def extract(pcap, keylog, *, decode_as_tls=False):
     tshark = shutil.which('tshark')
     if not tshark:
         raise ValueError('tshark is required')
     cmd = [tshark, '-r', str(pcap), '-o', 'tls.keylog_file:' + str(keylog),
            '-o', 'tcp.relative_sequence_numbers:TRUE', '-Y', 'tcp',
            '-T', 'fields', '-E', 'separator=|', '-E', 'occurrence=a', '-E', 'aggregator=,']
+    if decode_as_tls:
+        cmd += ['-d', 'tcp.port==4443,tls']
     for field in FIELDS:
         cmd += ['-e', field]
     run = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=60)

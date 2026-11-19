@@ -3,9 +3,10 @@ import subprocess
 
 
 class CampaignContainer:
-    def __init__(self):
+    def __init__(self, network_lab=None):
         self.name = None
         self.configuration = None
+        self.network_lab = network_lab
 
     def command(self, command, name, image):
         split = command.index(image)
@@ -17,7 +18,13 @@ class CampaignContainer:
         if self.name is None:
             self.name = name
             self.configuration = configuration
-            launch = command[:split] + ['--detach', '--entrypoint', 'python3', image,
+            launch_options = command[:split]
+            if self.network_lab is not None:
+                publish = launch_options.index('-p')
+                del launch_options[publish:publish + 2]
+                launch_options += ['--network', self.network_lab.server_network,
+                                   '--network-alias', self.network_lab.server_alias]
+            launch = launch_options + ['--detach', '--entrypoint', 'python3', image,
                                         '-c', 'import signal; signal.pause()']
             result = subprocess.run(launch, capture_output=True, text=True, timeout=20)
             if result.returncode:

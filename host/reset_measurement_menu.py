@@ -471,6 +471,11 @@ def run_menu():
     parser.add_argument('--legacy-reset', action='store_true', help='use the historical one-selection workflow')
     parser.add_argument('--warmups', type=int, default=5)
     parser.add_argument('--handshakes', type=int, default=30, help='measured attempts, never replacement retries')
+    parser.add_argument('--network-mtu', type=int, choices=(1280, 1500),
+                        help='isolated Docker bridge-to-server MTU experiment')
+    parser.add_argument('--network-rtt-ms', type=int, choices=(0, 50, 100))
+    parser.add_argument('--network-tools-image',
+                        help='existing immutable sha256 image built from docker/Dockerfile.mtu-rtt')
     parser.add_argument('--handshake-timeout', type=float, default=30,
                         help='target total attempt and between-attempt GO timeout, seconds (1..300)')
     parser.add_argument('--campaign-id', help='16 hexadecimal characters; otherwise generate a fresh ID')
@@ -525,6 +530,18 @@ def run_menu():
     if args.legacy_reset:
         if args.x509_omit_intermediate:parser.error('Intermediate omission requires generated campaign fixtures')
         args.x509_depth=2
+    network_options = (args.network_mtu, args.network_rtt_ms, args.network_tools_image)
+    if any(value is not None for value in network_options):
+        if not all(value is not None for value in network_options):
+            parser.error('Network experiment requires --network-mtu, --network-rtt-ms and --network-tools-image')
+        if args.legacy_reset or args.calibrate_sync or args.prepare_signatures or args.scenario_choice not in (11,12,13):
+            parser.error('Network experiment requires a single mode-14 X.509/Standalone/Landmark campaign')
+        if not args.functional_only:
+            parser.error('Network experiment measures TLS time; use --no-meter')
+        try:
+            args.network_tools_image = require_local_image(args.network_tools_image)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.calibrate_sync and (args.legacy_reset or args.prepare_signatures or args.functional_only):
         parser.error('--calibrate-sync requires campaign firmware and an enabled V3PWR meter')
     if args.sync_calibration and (args.legacy_reset or args.calibrate_sync or args.prepare_signatures or args.functional_only):
