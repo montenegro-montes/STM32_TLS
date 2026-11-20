@@ -261,6 +261,8 @@ class Bridge:
                                                   runtime_capabilities=item['capabilities'],
                                                   runtime_ready_monotonic=item['monotonic'],
                                                   runtime_energy_marker=item['energy_marker'],
+                                                  uart_baud_confirmed=item.get('uart_baud'),
+                                                  runtime_baud_error=None,
                                                   runtime_selected=None,
                                                   runtime_probe_ack=None,
                                                   boot_id=None, boot_monotonic=None)
@@ -268,6 +270,9 @@ class Bridge:
                             elif name == 'runtime_selected':
                                 self.state['runtime_selected'] = dict(item)
                                 self.last_status = 'TLS option acknowledged; waiting for TLS boot'
+                            elif name == 'runtime_baud_error':
+                                self.state['runtime_baud_error'] = item['reason']
+                                self.last_status = 'UART baud negotiation failed: ' + item['reason']
                             elif name == 'runtime_probe_ack':
                                 self.state['runtime_probe_ack'] = dict(item)
                             elif name == 'campaign_ack':
@@ -460,7 +465,8 @@ def associate_client_report(record, scenario):
         record['client_metrics'] = dict(status='UNAVAILABLE', reason=str(exc), spans=[])
 
 
-def execute_attempt(command, name, attempt_id, index, args, session, bridge, results, scenario=None, preparation=None):
+def execute_attempt(command, name, attempt_id, index, args, session, bridge, results, scenario=None, preparation=None,
+                    proxy_ready=None):
     log_path = session / (attempt_id + '-console.log')
     record_path = session / (attempt_id + '-host.json')
     session.chmod(0o700)
@@ -479,7 +485,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
               'confirmed_boot_id': None, 'client_verdict': None,
               'started_clock': stamp(), 'target_compute_time_ns': None,
               'target_phase_timing': None,
-              'bridge_evidence': str(bridge.evidence_dir) if bridge.evidence_dir else None}
+              'bridge_evidence': str(bridge.evidence_dir) if bridge.evidence_dir else None,
+              'uart_baud_requested': getattr(args, 'baud', 115200)}
     if preparation is not None:
         record.update(signature_preparation=dict(preparation),
                       signature_profile=preparation.get('signature'),
@@ -570,6 +577,8 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                     ready_at = observed
                     old_boot = bridge.snapshot()['boot_id']
                     record['server_ready_monotonic'] = ready_at
+                    if proxy_ready is not None:
+                        record['proxy_readiness'] = proxy_ready()
                     if runtime_choice is not None:
                         next_runtime_diagnostic = observed + 10
                         if campaign_mode:
@@ -605,6 +614,11 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
             if not state['process_alive'] or not state['serial_ready']:
                 record['outcome'] = 'bridge_unavailable'
                 print('\n  Bridge/serial connection unavailable. This attempt cannot continue.')
+                break
+            if state.get('runtime_baud_error'):
+                record['outcome'] = 'uart_baud_negotiation_failed'
+                record['error'] = state['runtime_baud_error']
+                print('\n  UART baud negotiation failed: ' + record['error'])
                 break
             errors = [e for e in bridge.attempt_events(attempt_id) if e.get('event') == 'attempt_error']
             if errors:
@@ -668,6 +682,9 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
                           if campaign_mode else
                           '  Meter acquisition has not started. Ctrl+C stops this attempt and preserves its logs.')
                 if nonce and not selection_sent:
+                    if state.get('uart_baud_confirmed', 115200) != getattr(args, 'baud', 115200):
+                        raise ValueError('Board and bridge UART baud do not match; TLS selection refused')
+                    record['uart_baud_confirmed'] = getattr(args, 'baud', 115200)
                     if not state.get('runtime_capabilities', 0) & (0x8000 if runtime_choice >= 11 else (1 << (runtime_choice - 1))):
                         raise ValueError('Selected TLS option is unavailable in the flashed runtime firmware')
                     campaign = getattr(args, 'campaign', None)
@@ -762,7 +779,7 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
     except (KeyboardInterrupt, EOFError):
         record['outcome'] = 'operator_interrupted'
         raise
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         record['outcome'] = 'host_error'
         record['error'] = str(exc)
         print('\n  Host error: ' + str(exc))

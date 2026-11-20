@@ -26,7 +26,9 @@ from uart_frames import UART_DIAGNOSTICS, parse_uart_diagnostics
 from client_metrics import METRICS, parse_metrics
 import campaign_protocol as cp
 from runtime_control import (READY, SELECT, SELECT_ACK, VERSION, RuntimeControl,
-                             SYNC_PROBE, SYNC_PROBE_ACK, SYNC_CAPABILITY)
+                             SYNC_PROBE, SYNC_PROBE_ACK, SYNC_CAPABILITY,
+                             BAUD_REQUEST, BAUD_ACK, BAUD_CONFIRM, BAUD_CONFIRM_ACK,
+                             BOOTSTRAP_BAUD, SWEEP_BAUDS)
 
 
 def event(name, **fields):
@@ -44,7 +46,11 @@ def valid_retry_intent(payload, boot, session, attempt_id, controlled, state):
 
 
 def run_port(args, serial, evidence):
-    ser = serial.Serial(port=None, baudrate=args.baud, timeout=0.02,
+    target_baud = args.baud
+    runtime_baud = bool(getattr(args, 'runtime_control', None))
+    if runtime_baud and target_baud not in SWEEP_BAUDS:
+        raise ValueError('Unsupported runtime baud; choose 115200, 230400, 460800 or 921600')
+    ser = serial.Serial(port=None, baudrate=BOOTSTRAP_BAUD if runtime_baud else target_baud, timeout=0.001,
         write_timeout=2, bytesize=serial.EIGHTBITS, parity=serial.PARITY_NONE,
         stopbits=serial.STOPBITS_ONE, xonxoff=False, rtscts=False, dsrdtr=False,
         exclusive=True)
@@ -72,6 +78,10 @@ def run_port(args, serial, evidence):
     observed_errors = 0
     uart_rx_bytes = uart_rx_frames = 0
     next_uart_status = time.monotonic()
+    baud_payload = None
+    baud_started = None
+    baud_confirmed = False
+    undecodable_since = None
 
     def context():
         return dict(attempt_id=attempt_id, boot_id=boot.hex() if boot else None,
@@ -135,6 +145,27 @@ def run_port(args, serial, evidence):
             if writable:
                 write_uplink()
 
+    def fail_runtime_baud(reason):
+        nonlocal decoder, baud_started, baud_payload, baud_confirmed
+        nonlocal undecodable_since, runtime_nonce, selection, selection_confirmed
+        nonlocal campaign_request, campaign_state, pending_go, state, attempt_id
+        nonlocal observed_errors
+        failed_attempt = attempt_id
+        close_tcp(reason)
+        ser.baudrate = BOOTSTRAP_BAUD
+        decoder = Decoder()
+        observed_errors = 0
+        baud_started = baud_payload = runtime_nonce = selection = None
+        campaign_request = campaign_state = pending_go = None
+        baud_confirmed = selection_confirmed = False
+        undecodable_since = None
+        state = 'BAUD_RECOVERY'
+        event('runtime_baud_error', reason=reason, requested_baud=target_baud,
+              restored_baud=BOOTSTRAP_BAUD, attempt_id=failed_attempt)
+        if failed_attempt is not None:
+            event('attempt_error', attempt_id=failed_attempt, reason=reason)
+        attempt_id = None
+
     with ser:
         # pyserial's advisory lock excludes cooperating clients. Kernel
         # exclusivity additionally rejects ordinary competing opens on macOS.
@@ -144,12 +175,23 @@ def run_port(args, serial, evidence):
         print(f'BRIDGE v3 READY on {args.port}.', flush=True)
         try:
             while True:
+                if baud_started is not None and time.monotonic()-baud_started > 7:
+                    fail_runtime_baud('Baud confirmation timed out')
                 begin = stamp()
                 data = ser.read(min(max(ser.in_waiting, 1), 4096))
                 end = stamp()
                 evidence.data('uart_rx', data, begin, end, **context())
                 uart_rx_bytes += len(data)
-                for kind, payload in decoder.feed(data):
+                decoded = decoder.feed(data)
+                if baud_confirmed and data:
+                    if decoded:
+                        undecodable_since = None
+                    elif undecodable_since is None:
+                        undecodable_since = time.monotonic()
+                if undecodable_since is not None and time.monotonic()-undecodable_since > 2.5:
+                    fail_runtime_baud('Unparseable UART traffic at negotiated baud; possible board reset')
+                    continue
+                for kind, payload in decoded:
                     uart_rx_frames += 1
                     evidence.record('frame_rx', kind=kind, payload_hex=payload.hex(),
                                     **end, **context())
@@ -158,9 +200,14 @@ def run_port(args, serial, evidence):
                                 payload[11] not in (0, 1)):
                             event('runtime_rejected', reason='Unexpected runtime READY', **context())
                             continue
+                        if state == 'BAUD_RECOVERY':
+                            continue
                         if payload[:8] != runtime_nonce:
                             close_tcp('runtime reset announcement')
                             runtime_nonce, selection = payload[:8], None
+                            baud_started = baud_payload = None
+                            baud_confirmed = False
+                            undecodable_since = None
                             pending_probe = None
                             campaign_request = campaign_state = pending_go = None
                             next_index = 0
@@ -169,10 +216,40 @@ def run_port(args, serial, evidence):
                             attempt_id = ack_deadline = None
                             retry_intent = False
                             uplink = downlink = 0
+                            if target_baud != BOOTSTRAP_BAUD:
+                                baud_payload = runtime_nonce + target_baud.to_bytes(4, 'big')
+                                baud_started = time.monotonic()
+                                state = 'WAIT_BAUD_ACK'
+                                send_frame(BAUD_REQUEST, baud_payload)
+                                event('runtime_baud_requested', ready_id=runtime_nonce.hex(),
+                                      requested_baud=target_baud)
+                            else:
+                                state = 'WAIT_SELECTION'
+                                event('runtime_ready', ready_id=runtime_nonce.hex(),
+                                      capabilities=int.from_bytes(payload[9:11], 'big'),
+                                      energy_marker=bool(payload[11]), uart_baud=BOOTSTRAP_BAUD)
+                        elif state == 'WAIT_BAUD_READY' and baud_payload is not None:
+                            baud_started = None
+                            baud_confirmed = True
                             state = 'WAIT_SELECTION'
                             event('runtime_ready', ready_id=runtime_nonce.hex(),
                                   capabilities=int.from_bytes(payload[9:11], 'big'),
-                                  energy_marker=bool(payload[11]))
+                                  energy_marker=bool(payload[11]), uart_baud=target_baud)
+                    elif kind == BAUD_ACK:
+                        if state != 'WAIT_BAUD_ACK' or payload != baud_payload:
+                            event('runtime_rejected', reason='Unmatched baud ACK', **context())
+                            continue
+                        ser.baudrate = target_baud
+                        decoder = Decoder()
+                        state = 'WAIT_BAUD_CONFIRM'
+                        event('runtime_baud_ack', ready_id=runtime_nonce.hex(), uart_baud=target_baud)
+                    elif kind == BAUD_CONFIRM:
+                        if state not in ('WAIT_BAUD_CONFIRM', 'WAIT_BAUD_READY') or payload != baud_payload:
+                            event('runtime_rejected', reason='Unmatched baud confirmation', **context())
+                            continue
+                        send_frame(BAUD_CONFIRM_ACK, baud_payload)
+                        state = 'WAIT_BAUD_READY'
+                        event('runtime_baud_confirmed', ready_id=runtime_nonce.hex(), uart_baud=target_baud)
                     elif kind == cp.ACK:
                         if (campaign_request is None or state != 'WAIT_CAMPAIGN_ACK' or
                                 payload != bytes.fromhex(campaign_request['payload'])):
@@ -402,6 +479,7 @@ def run_port(args, serial, evidence):
                             try:
                                 connect_begin = stamp()
                                 tcp = socket.create_connection((args.host, args.tcp_port), timeout=0.5)
+                                tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                                 tcp.setblocking(False)
                                 evidence.record('tcp_connected', begin=connect_begin, end=stamp(),
                                                 local=tcp.getsockname(), remote=tcp.getpeername(), **context())
@@ -486,7 +564,8 @@ def main():
     ap.add_argument('--evidence-dir', type=Path, required=False,
                     help='new private directory for raw UART/TCP bytes and timestamps')
     args = ap.parse_args()
-    if (args.baud <= 0 or not math.isfinite(args.bootstrap_timeout) or
+    if (args.baud <= 0 or (args.runtime_control and args.baud not in SWEEP_BAUDS) or
+            not math.isfinite(args.bootstrap_timeout) or
             args.bootstrap_timeout <= 0 or not 1 <= args.tcp_port <= 65535):
         ap.error('Invalid baud, bootstrap timeout or TCP port')
     try:

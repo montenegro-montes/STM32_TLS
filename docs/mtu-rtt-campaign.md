@@ -15,6 +15,14 @@ TCP. Both endpoints on that network are set to the selected MTU, and Linux
 `netem` adds half the configured RTT to each endpoint's egress. The ingress
 network between the Mac and proxy is unshaped. The server container is reused
 within one 105-attempt condition; each attempt starts a fresh TLS server process.
+For each attempt, capture starts first, then the proxy establishes its TCP
+connection to the server and reports `READY`. Only then does the campaign grant
+board permission; the bridge sends the time/bootstrap frame after connecting to
+the proxy. `proxy_readiness` in the attempt host record preserves this order.
+The TLS interval therefore starts with the upstream TCP leg already established.
+Campaigns acquired before this readiness protocol may include ClientHello
+queuing during the proxy's upstream TCP connect; their RTT-dependent timing
+cannot establish a server initial-window threshold without further controls.
 The lab creates its own Docker networks and containers and removes them after
 the condition. It never alters the Mac's network interfaces or global qdiscs.
 

@@ -129,7 +129,7 @@ def main(argv=None):
     parser.add_argument('--attempt-id', required=True)
     parser.add_argument('--phase', choices=('warmup','measured'), required=True)
     parser.add_argument('--mtu', type=int, choices=(1280,1500), required=True)
-    parser.add_argument('--rtt-ms', type=int, choices=(0,50,100), required=True)
+    parser.add_argument('--rtt-ms', type=int, choices=(0,50,100,150,200,250,300), required=True)
     parser.add_argument('--csv', type=Path, required=True)
     args = parser.parse_args(argv)
     rows, duration = analyze(args.pcap, args.keylog, attempt_id=args.attempt_id,

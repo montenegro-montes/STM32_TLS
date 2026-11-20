@@ -52,6 +52,8 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
                   energy_status='Manual instrument acquisition; no inferred TGI alignment',
                   attempts=[], results=[])
     report['signature_profile']=selection.name
+    report['uart_baud_requested']=getattr(args,'baud',115200)
+    report['uart_baud_bootstrap']=115200
     report['preparation_reuse']=dict(
         campaign='Command validation/selection only; outside measured handshakes',
         reused='MCU clock, UART/RNG peripheral initialization, global wolfSSL initialization, public fixture bytes',
@@ -71,7 +73,8 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
             configured_rtt_ms=args.network_rtt_ms,
             half_delay_each_direction_ms=args.network_rtt_ms / 2,
             network_tools_image=args.network_tools_image,
-            boundary='proxy-to-server Docker network; host loopback PCAP is a separate TCP leg')
+            boundary='proxy-to-server Docker network; host loopback PCAP is a separate TCP leg',
+            upstream_tcp_policy='established before board TLS permission')
     args.campaign_container = CampaignContainer(network_lab)
     args.runtime_power_capture = None
     args.auto_reset = False
@@ -153,8 +156,11 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
             power.check()
             server_link_pcap = network_lab.start_capture(name, attempt_id) if network_lab is not None else None
             try:
+                attempt_options = dict(preparation=preparation)
+                if network_lab is not None:
+                    attempt_options['proxy_ready'] = network_lab.arm_proxy
                 attempt, cancelled = execute_attempt(command, name, attempt_id, index+1, args,
-                                                     directory, bridge, results, scenario, preparation=preparation)
+                                                     directory, bridge, results, scenario, **attempt_options)
             finally:
                 if network_lab is not None:
                     network_lab.stop_capture()
@@ -162,6 +168,10 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
                 attempt['server_link_pcap'] = str(server_link_pcap)
                 attempt['network_condition'] = report['network_condition']
                 atomic_text(directory/(attempt_id+'-host.json'), json.dumps(attempt, indent=2)+'\n')
+            confirmed_baud = bridge.snapshot().get('uart_baud_confirmed', 115200)
+            if confirmed_baud != report['uart_baud_requested']:
+                raise ValueError('Campaign UART baud was not confirmed by the board')
+            report['uart_baud_confirmed'] = confirmed_baud
             report['attempts'].append(dict(attempt_id=attempt_id, index=index, phase=phase,
                                            host_outcome=attempt.get('outcome'), preparation=preparation))
             if attempt.get('outcome') in ('host_error','campaign_rejected') and not events(bridge,campaign_id,'campaign_ack'):
@@ -179,6 +189,7 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
                         raise ValueError('Duplicate attempt result; association is ambiguous')
                     row = dict(found[0], attempt_id=attempt_id, scenario=scenario[0])
                     row['signature_profile']=selection.name
+                    row['uart_baud_confirmed']=confirmed_baud
                     row['x509_depth']=report['x509_depth']
                     row['x509_omit_intermediate']=report['x509_omit_intermediate']
                     if network_lab is not None:
@@ -292,6 +303,7 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
         atomic_text(directory/'campaign.json', json.dumps(report, indent=2)+'\n')
         with (directory/'attempts.csv').open('x', newline='') as output:
             columns = ['campaign_id','scenario','scenario_choice','index','phase','attempt_id',
+                       'uart_baud_confirmed',
                        'scenario_passed','handshake_success','result','ssl_error','duration_ms',
                        'duration_cycles','core_clock_hz','duration_cycle_estimate_ms','timing_unit','timing_scope',
                        'signature_profile','x509_depth','x509_omit_intermediate','tls_energy_estimated_j','phase_energy_status']

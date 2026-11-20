@@ -56,7 +56,7 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def capture_rows(slot):
+def capture_rows(slot, expected_attempts=105):
     measurement, pcaps = artifacts(slot)
     campaign = json.loads((measurement/'campaign.json').read_text())
     if (campaign.get('status') != 'complete' or
@@ -64,7 +64,7 @@ def capture_rows(slot):
             campaign.get('network_condition', {}).get('configured_rtt_ms') != slot['configured_rtt_ms'] or
             campaign.get('signature_profile') != slot['signature'] or
             campaign.get('campaign', {}).get('choice') != slot['scenario_choice'] or
-            len(campaign.get('results', [])) != 105):
+            len(campaign.get('results', [])) != expected_attempts):
         raise ValueError('Campaign output does not match this complete network condition')
     captures, segments = [], []
     for attempt in campaign['results']:

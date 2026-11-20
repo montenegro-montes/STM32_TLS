@@ -22,7 +22,7 @@ import uuid
 
 from scenario_menu import (ROOT, SCENARIOS, Bridge, ask, field, section,
                            wait_for_board, execute_attempt)
-from runtime_control import RuntimeControl
+from runtime_control import RuntimeControl, SWEEP_BAUDS
 from docker_preflight import require_local_image
 from x509_fixture_manager import ensure_suite
 from mtc_network_run import check_window
@@ -473,7 +473,7 @@ def run_menu():
     parser.add_argument('--handshakes', type=int, default=30, help='measured attempts, never replacement retries')
     parser.add_argument('--network-mtu', type=int, choices=(1280, 1500),
                         help='isolated Docker bridge-to-server MTU experiment')
-    parser.add_argument('--network-rtt-ms', type=int, choices=(0, 50, 100))
+    parser.add_argument('--network-rtt-ms', type=int, choices=(0, 50, 100, 150, 200, 250, 300))
     parser.add_argument('--network-tools-image',
                         help='existing immutable sha256 image built from docker/Dockerfile.mtu-rtt')
     parser.add_argument('--handshake-timeout', type=float, default=30,
@@ -521,6 +521,8 @@ def run_menu():
                         help='prepare/reuse credentials through Docker and install the public header; no device or TLS access')
     args = parser.parse_args()
     _shutdown_args=args
+    if args.baud not in SWEEP_BAUDS:
+        parser.error('--baud must be 115200, 230400, 460800 or 921600')
     if args.meter_reference_c is not None and not math.isfinite(args.meter_reference_c):
         parser.error('--meter-reference-c must be finite')
     if not math.isfinite(args.meter_cooldown_max_seconds) or not 0 <= args.meter_cooldown_max_seconds <= 1800:
@@ -615,9 +617,9 @@ def run_menu():
                     return 0
         args.auto_reset = False
         print('  CAMPAIGNS: automatic current capture after PF13/TGI detection; manual fallback.')
-    if (args.baud <= 0 or not math.isfinite(args.board_wait) or args.board_wait <= 0 or
+    if (not math.isfinite(args.board_wait) or args.board_wait <= 0 or
             not math.isfinite(args.attempt_timeout) or args.attempt_timeout <= 0):
-        parser.error('Baud and finite timeouts must be positive')
+        parser.error('Timeouts must be finite and positive')
     args.elf = args.elf.expanduser().resolve()
     if args.fixtures:
         args.fixtures = args.fixtures.expanduser().resolve()
@@ -883,6 +885,7 @@ def run_menu():
                                  'host/uart_frames.py', 'host/session_control.py',
                                  'firmware/wolfSSL_TLS13/Core/Src/main.c',
                                  'firmware/wolfSSL_TLS13/tls13_lab/lab_runtime.c',
+                                 'firmware/wolfSSL_TLS13/tls13_lab/lab_runtime.h',
                                  'firmware/wolfSSL_TLS13/tls13_lab/lab_energy_config.h',
                                  'firmware/wolfSSL_TLS13/tls13_lab/lab_energy.c',
                                  'firmware/wolfSSL_TLS13/tls13_lab/lab_energy.h',

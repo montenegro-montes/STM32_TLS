@@ -73,6 +73,13 @@ static void put16(uint8_t *p,uint16_t n) { p[0]=(uint8_t)(n>>8);p[1]=(uint8_t)n;
 static void put32(uint8_t *p,uint32_t n)
 { p[0]=(uint8_t)(n>>24);p[1]=(uint8_t)(n>>16);p[2]=(uint8_t)(n>>8);p[3]=(uint8_t)n; }
 
+static int set_runtime_baud(UART_HandleTypeDef *uart, uint32_t baud)
+{
+    if (HAL_UART_DeInit(uart)!=HAL_OK) return -1;
+    uart->Init.BaudRate=baud;
+    return HAL_UART_Init(uart)==HAL_OK ? 0 : -1;
+}
+
 static int wait_selection(UART_HandleTypeDef *uart)
 {
     uint8_t ready[12], nonce[8];
@@ -112,6 +119,46 @@ static int wait_selection(UART_HandleTypeDef *uart)
         status = uart_tls_frame_receive(&lab_uart, 0u, &type, &length);
         if (status < 0) { (void)uart_tls_io_stop(&lab_uart); return -16004; }
         if (!status) { __WFI(); continue; }
+        if (type == LAB_RUNTIME_BAUD_REQUEST && length == 12u &&
+            !memcmp(lab_uart.frame_out, nonce, 8) &&
+            (get32(lab_uart.frame_out+8)==230400u ||
+             get32(lab_uart.frame_out+8)==460800u ||
+             get32(lab_uart.frame_out+8)==921600u) &&
+            uart->Init.BaudRate==115200u) {
+            uint8_t baud_reply[12], response_type;
+            uint16_t response_length;
+            uint32_t requested=get32(lab_uart.frame_out+8);
+            uint32_t began, announce;
+            memcpy(baud_reply,lab_uart.frame_out,sizeof(baud_reply));
+            if (uart_tls_frame_send(&lab_uart,LAB_RUNTIME_BAUD_ACK,baud_reply,sizeof(baud_reply)) ||
+                uart_tls_io_stop(&lab_uart)!=HAL_OK) return -16014;
+            if (set_runtime_baud(uart,requested) || uart_tls_io_start(&lab_uart,uart)!=HAL_OK)
+                return -16015;
+            began=HAL_GetTick();announce=began;
+            for (;;) {
+                uint32_t tick=HAL_GetTick();
+                if ((uint32_t)(tick-began)>=5000u) {
+                    if (uart_tls_io_stop(&lab_uart)!=HAL_OK || set_runtime_baud(uart,115200u) ||
+                        uart_tls_io_start(&lab_uart,uart)!=HAL_OK) return -16016;
+                    next=HAL_GetTick();
+                    break;
+                }
+                if ((int32_t)(tick-announce)>=0) {
+                    if (uart_tls_frame_send(&lab_uart,LAB_RUNTIME_BAUD_CONFIRM,
+                                            baud_reply,sizeof(baud_reply))) return -16017;
+                    announce=tick+200u;
+                }
+                status=uart_tls_frame_receive(&lab_uart,50u,&response_type,&response_length);
+                if (status<0) return -16018;
+                if (status && response_type==LAB_RUNTIME_BAUD_CONFIRM_ACK &&
+                    response_length==sizeof(baud_reply) &&
+                    !memcmp(lab_uart.frame_out,baud_reply,sizeof(baud_reply))) {
+                    next=HAL_GetTick();
+                    break;
+                }
+            }
+            continue;
+        }
         if (type == CAM_START) {
             uint8_t reply[9]={0};
             if (length >= 17u) memcpy(reply,lab_uart.frame_out+9,8);
@@ -303,6 +350,8 @@ int lab_runtime_run(UART_HandleTypeDef *uart, LabRuntimeFinish finish)
     lab_energy_select_trigger(0u);lab_energy_init();
     if (!uart || !finish) return -16007;
     if (uart_tls_io_recover(&lab_uart)!=HAL_OK) return -16006;
+    /* Every new campaign starts at the bootstrap speed, including after DONE. */
+    if (uart->Init.BaudRate!=115200u && set_runtime_baud(uart,115200u)) return -16015;
     if (!crypto_held) {
         if (wolfSSL_Init()!=WOLFSSL_SUCCESS) return -16012;
         crypto_held=1u;

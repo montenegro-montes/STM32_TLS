@@ -14,7 +14,7 @@ import uuid
 
 class NetworkLab:
     def __init__(self, mtu, rtt_ms, image, directory):
-        if mtu not in (1280, 1500) or rtt_ms not in (0, 50, 100):
+        if mtu not in (1280, 1500) or rtt_ms not in (0, 50, 100, 150, 200, 250, 300):
             raise ValueError('Unsupported MTU/RTT condition')
         if not re.fullmatch(r'sha256:[0-9a-f]{64}', image):
             raise ValueError('Pin the local network-tools image by immutable sha256 ID')
@@ -145,6 +145,16 @@ class NetworkLab:
             time.sleep(0.1)
         self.stop_capture()
         raise RuntimeError('Server-side tcpdump did not report capture readiness')
+
+    def arm_proxy(self):
+        """Wait for the captured upstream TCP handshake before board permission."""
+        response = self.call(['docker', 'exec', self.proxy, 'python3',
+                              '/opt/stm32-mtu/proxy.py', '--arm'], timeout=20)
+        if response != 'READY':
+            raise RuntimeError('Proxy did not confirm upstream TCP readiness')
+        return dict(upstream_tcp_ready=True,
+                    ready_monotonic_ns=time.monotonic_ns(),
+                    scope='before board TLS permission')
 
     def stop_capture(self):
         capture, self.active_capture = self.active_capture, None

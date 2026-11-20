@@ -6,6 +6,10 @@
 #define LAB_RUNTIME_READY 6u
 #define LAB_RUNTIME_SELECT 7u
 #define LAB_RUNTIME_SELECT_ACK 8u
+#define LAB_RUNTIME_BAUD_REQUEST 23u
+#define LAB_RUNTIME_BAUD_ACK 24u
+#define LAB_RUNTIME_BAUD_CONFIRM 25u
+#define LAB_RUNTIME_BAUD_CONFIRM_ACK 26u
 typedef void (*LabRuntimeFinish)(uint8_t, uint8_t, uint8_t, uint8_t, int32_t);
 int lab_runtime_run(UART_HandleTypeDef *uart, LabRuntimeFinish finish);
 /* Mode 14 holds the library globally; legacy clients keep their old lifecycle. */

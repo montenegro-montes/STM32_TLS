@@ -40,7 +40,12 @@ class CampaignAttemptLifecycleTests(unittest.TestCase):
                 live.data('tcp_tx', bytes([65+index]), {'monotonic_ns':1},
                           {'monotonic_ns':2}, attempt_id=identity)
                 permitted = threading.Event()
+                upstream_ready = threading.Event()
+                def proxy_ready():
+                    upstream_ready.set()
+                    return dict(upstream_tcp_ready=True)
                 def allow(*unused):
+                    self.assertTrue(upstream_ready.is_set())
                     permitted.set()
                     if index == 1:
                         state['boot_id'] = None  # DONE followed by READY is normal.
@@ -58,8 +63,10 @@ class CampaignAttemptLifecycleTests(unittest.TestCase):
                         patch('scenario_menu.audit_pcap', return_value=dict(status='matched')), \
                         patch('scenario_menu.associate_client_report'), redirect_stdout(StringIO()):
                     record, cancelled = execute_attempt(['fake'], 'owned', identity,
-                                                         index+1, args, root, bridge, root)
+                                                         index+1, args, root, bridge, root,
+                                                         proxy_ready=proxy_ready)
                 self.assertEqual(record['outcome'], 'server_completed')
+                self.assertTrue(record['proxy_readiness']['upstream_tcp_ready'])
                 self.assertFalse(cancelled)
                 self.assertTrue(record['bridge_evidence_finalized'])
                 self.assertTrue(record['bridge_kept_open_for_campaign'])
