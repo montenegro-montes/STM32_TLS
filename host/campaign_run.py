@@ -68,12 +68,23 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
     if getattr(args, 'network_mtu', None) is not None:
         from mtu_rtt_lab import NetworkLab
         network_lab = NetworkLab(args.network_mtu, args.network_rtt_ms,
-                                 args.network_tools_image, directory / 'server-link')
+                                 args.network_tools_image, directory / 'server-link',
+                                 down_kbps=args.network_down_kbps,
+                                 up_kbps=args.network_up_kbps,
+                                 queue_limit_packets=args.network_queue_limit_packets)
         report['network_condition'] = dict(mtu_bytes=args.network_mtu,
             configured_rtt_ms=args.network_rtt_ms,
+            configured_down_kbps=args.network_down_kbps,
+            configured_up_kbps=args.network_up_kbps,
+            queue_limit_packets=args.network_queue_limit_packets,
+            rate_shaper='proxy_application_relay' if args.network_down_kbps is not None else None,
+            rate_chunk_bytes=1200 if args.network_down_kbps is not None else None,
+            rate_ip_tcp_header_estimate_bytes=52 if args.network_down_kbps is not None else None,
             half_delay_each_direction_ms=args.network_rtt_ms / 2,
             network_tools_image=args.network_tools_image,
-            boundary='proxy-to-server Docker network; host loopback PCAP is a separate TCP leg',
+            boundary=('application relay pacing: server-to-proxy bytes paced on proxy-to-client TCP leg; '
+                      'uplink paced on proxy-to-server TCP leg' if args.network_down_kbps is not None else
+                      'proxy-to-server Docker network; host loopback PCAP is a separate TCP leg'),
             upstream_tcp_policy='established before board TLS permission')
     args.campaign_container = CampaignContainer(network_lab)
     args.runtime_power_capture = None
@@ -147,6 +158,8 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
             if network_lab is not None:
                 network_lab.prepare_server(name)
                 report['network_condition']['proxy_interface'] = network_lab.proxy_interface
+                if args.network_down_kbps is not None:
+                    report['network_condition']['proxy_client_interface'] = network_lab.client_interface
                 report['network_condition']['proxy_qdisc'] = network_lab.proxy_qdisc
                 report['network_condition']['server_qdisc'] = network_lab.server_qdisc
                 if network_lab.rtt_probe is not None:
@@ -166,6 +179,9 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
                     network_lab.stop_capture()
             if server_link_pcap is not None:
                 attempt['server_link_pcap'] = str(server_link_pcap)
+                if network_lab.proxy_capture_path is not None:
+                    attempt['proxy_link_pcap'] = str(network_lab.proxy_capture_path)
+                    attempt['network_qdisc_stats'] = network_lab.qdisc_stats(name)
                 attempt['network_condition'] = report['network_condition']
                 atomic_text(directory/(attempt_id+'-host.json'), json.dumps(attempt, indent=2)+'\n')
             confirmed_baud = bridge.snapshot().get('uart_baud_confirmed', 115200)
@@ -195,7 +211,12 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
                     if network_lab is not None:
                         row.update(network_mtu_bytes=args.network_mtu,
                                    network_rtt_ms=args.network_rtt_ms,
-                                   server_link_pcap=str(server_link_pcap))
+                                   network_down_kbps=args.network_down_kbps,
+                                   network_up_kbps=args.network_up_kbps,
+                                   network_queue_limit_packets=args.network_queue_limit_packets,
+                                   server_link_pcap=str(server_link_pcap),
+                                   proxy_link_pcap=str(network_lab.proxy_capture_path)
+                                   if network_lab.proxy_capture_path is not None else None)
                     if row['phase'] != phase or row['scenario_choice'] != args.runtime_choice:
                         raise ValueError('Target result does not match the requested scenario/phase')
                     rows.append(row)
@@ -309,7 +330,9 @@ def run_campaign(args, bridge, directory, scenario, prepare_server, list_ports):
                        'signature_profile','x509_depth','x509_omit_intermediate','tls_energy_estimated_j','phase_energy_status']
             columns+=['tls_energy_adjusted_estimated_j','phase_energy_adjusted_status']
             if network_lab is not None:
-                columns+=['network_mtu_bytes','network_rtt_ms','server_link_pcap']
+                columns+=['network_mtu_bytes','network_rtt_ms','network_down_kbps',
+                          'network_up_kbps','network_queue_limit_packets',
+                          'server_link_pcap','proxy_link_pcap']
             writer = csv.DictWriter(output, columns, extrasaction='ignore')
             writer.writeheader();writer.writerows(rows)
         field('Campaign status', report['status'])

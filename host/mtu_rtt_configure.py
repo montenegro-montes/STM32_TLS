@@ -16,6 +16,13 @@ def interface_for(host):
     return route['dev']
 
 
+def netem_options(delay, limit):
+    options = ['netem', 'limit', str(limit)]
+    if delay:
+        options += ['delay', f'{delay:g}ms']
+    return options
+
+
 def verify(dev, mtu, delay):
     value = json.loads(run('ip', '-j', 'link', 'show', 'dev', dev))[0]['mtu']
     if value != mtu:
@@ -25,8 +32,8 @@ def verify(dev, mtu, delay):
     if delay and ('netem' not in qdisc or observed_delay is None or
                   abs(float(observed_delay[1])-delay) > 0.001):
         raise ValueError('RTT half-delay not applied: ' + qdisc)
-    if not delay and 'netem' in qdisc:
-        raise ValueError('Unexpected netem in RTT-zero condition')
+    if not delay and any(kind in qdisc for kind in ('netem', 'tbf', 'qdisc fq ')):
+        raise ValueError('Unexpected shaping qdisc in RTT-zero condition')
 
 
 def main():
@@ -35,10 +42,14 @@ def main():
         print(interface_for(args[0]))
         return
     dev, mtu, delay = args[0], int(args[1]), float(args[2])
+    limit = int(args[3]) if len(args) > 3 else 1000
+    if not 1 <= limit <= 10000:
+        raise ValueError('Invalid queue limit')
     if command == 'shape':
         run('ethtool', '-K', dev, 'tso', 'off', 'gso', 'off', 'gro', 'off')
         if delay:
-            run('tc', 'qdisc', 'replace', 'dev', dev, 'root', 'netem', 'delay', f'{delay:g}ms')
+            run('tc', 'qdisc', 'replace', 'dev', dev, 'root',
+                *netem_options(delay, limit))
         verify(dev, mtu, delay)
     elif command == 'verify':
         verify(dev, mtu, delay)

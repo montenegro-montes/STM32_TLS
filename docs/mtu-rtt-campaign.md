@@ -108,6 +108,40 @@ offline checks alone did not establish live Docker, board, or packet-path
 behavior; the completed 2026-11-19 matrix and its saved captures provide the
 runtime evidence for that specific build and laboratory configuration.
 
+## Optional rate-limited link pilot
+
+For a serialization-only rate experiment, `--network-down-kbps 26
+--network-up-kbps 62` paces the proxy's application writes toward the board
+and server respectively, in 1200-byte chunks. Each interval includes a 52-byte
+IPv4/TCP header estimate. Keep the board UART at `--baud 115200` and RTT at 0.
+The proxy-to-server Docker link remains unshaped and is captured separately.
+The `*-proxy-client-link.pcap` is captured on the proxy's client-facing
+interface, after the proxy's paced send, and supplies the downlink arrival
+timeline. The host loopback PCAP is another observation of that same TCP leg.
+The campaign records configured rates, the pacing rule, both capture paths,
+and measured ICMP RTT of the unshaped proxy-to-server leg. The ICMP probe does
+not measure the paced proxy-to-board leg.
+
+This is a controlled byte-serialization experiment, not a full Cat-NB1 TCP
+emulation: the server sends to the proxy before the proxy forwards its flight,
+so server-side congestion-window and ACK feedback differ from a real slow
+link. The comparison to `8 × TLS bytes / rate` is approximate because the
+pacer includes estimated packet headers and scheduling overhead. A 15.7 kB
+flight at 26 kbit/s gives about 4.8 seconds before those additions.
+
+The earlier `netem rate` pilot (`campaign-731863598a724ecb`) showed paired
+packets and 0.93-second gaps. The TBF pilot (`campaign-51b8163bf4534ef6`)
+paced full packets about 0.46 seconds apart but emitted three spurious TCP
+retransmissions per attempt. FQ was unavailable in this Docker Linux
+(`campaign-6c1ccffe452c495b`, zero attempts). These pilots are retained as
+diagnostics, not included in the proposed nine-condition comparison.
+
+Rebuild `docker/Dockerfile.mtu-rtt` and pin the new image ID. Run five ML-DSA-65
+X.509 attempts at MTU 1500, RTT 0 and the target rates. Verify in the client
+link capture that packets are paced, TLS bytes and timing are plausible, and
+there are no retransmissions or capture drops before starting the nine
+30-attempt conditions.
+
 ## Firmware used by the completed 2026-11-19 matrix
 
 Matrix journal `artifacts/mtu-rtt/matrix-20261119T102040Z-e726c3.json` pins

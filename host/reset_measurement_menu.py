@@ -474,6 +474,12 @@ def run_menu():
     parser.add_argument('--network-mtu', type=int, choices=(1280, 1500),
                         help='isolated Docker bridge-to-server MTU experiment')
     parser.add_argument('--network-rtt-ms', type=int, choices=(0, 50, 100, 150, 200, 250, 300))
+    parser.add_argument('--network-down-kbps', type=int,
+                        help='proxy-to-client application relay pace in kbit/s')
+    parser.add_argument('--network-up-kbps', type=int,
+                        help='proxy-to-server application relay pace in kbit/s')
+    parser.add_argument('--network-queue-limit-packets', type=int, default=1000,
+                        help='netem delay queue limit in packets; default 1000')
     parser.add_argument('--network-tools-image',
                         help='existing immutable sha256 image built from docker/Dockerfile.mtu-rtt')
     parser.add_argument('--handshake-timeout', type=float, default=30,
@@ -532,10 +538,21 @@ def run_menu():
     if args.legacy_reset:
         if args.x509_omit_intermediate:parser.error('Intermediate omission requires generated campaign fixtures')
         args.x509_depth=2
-    network_options = (args.network_mtu, args.network_rtt_ms, args.network_tools_image)
+    network_options = (args.network_mtu, args.network_rtt_ms, args.network_tools_image,
+                       args.network_down_kbps, args.network_up_kbps)
     if any(value is not None for value in network_options):
-        if not all(value is not None for value in network_options):
+        if not all(value is not None for value in network_options[:3]):
             parser.error('Network experiment requires --network-mtu, --network-rtt-ms and --network-tools-image')
+        if (args.network_down_kbps is None) != (args.network_up_kbps is None):
+            parser.error('Rate experiment requires both --network-down-kbps and --network-up-kbps')
+        if args.network_down_kbps is not None and not all(
+                1 <= value <= 1000000 for value in
+                (args.network_down_kbps, args.network_up_kbps)):
+            parser.error('Network rates must be 1..1000000 kbit/s')
+        if not 1 <= args.network_queue_limit_packets <= 10000:
+            parser.error('Network queue limit must be 1..10000 packets')
+        if args.network_down_kbps is not None and args.network_rtt_ms != 0:
+            parser.error('Rate shaping currently requires --network-rtt-ms 0')
         if args.legacy_reset or args.calibrate_sync or args.prepare_signatures or args.scenario_choice not in (11,12,13):
             parser.error('Network experiment requires a single mode-14 X.509/Standalone/Landmark campaign')
         if not args.functional_only:

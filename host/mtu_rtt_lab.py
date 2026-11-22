@@ -13,12 +13,24 @@ import uuid
 
 
 class NetworkLab:
-    def __init__(self, mtu, rtt_ms, image, directory):
+    def __init__(self, mtu, rtt_ms, image, directory, *, down_kbps=None,
+                 up_kbps=None, queue_limit_packets=1000):
         if mtu not in (1280, 1500) or rtt_ms not in (0, 50, 100, 150, 200, 250, 300):
             raise ValueError('Unsupported MTU/RTT condition')
         if not re.fullmatch(r'sha256:[0-9a-f]{64}', image):
             raise ValueError('Pin the local network-tools image by immutable sha256 ID')
+        if (down_kbps is None) != (up_kbps is None):
+            raise ValueError('Specify both downlink and uplink rates')
+        if down_kbps is not None and (not 1 <= down_kbps <= 1000000 or
+                                       not 1 <= up_kbps <= 1000000):
+            raise ValueError('Network rates must be 1..1000000 kbit/s')
+        if down_kbps is not None and rtt_ms:
+            raise ValueError('Rate shaping currently requires RTT 0')
+        if not 1 <= queue_limit_packets <= 10000:
+            raise ValueError('Queue limit must be 1..10000 packets')
         self.mtu, self.rtt_ms, self.image = mtu, rtt_ms, image
+        self.down_kbps, self.up_kbps = down_kbps, up_kbps
+        self.queue_limit_packets = queue_limit_packets
         self.directory = Path(directory)
         self.tag = uuid.uuid4().hex[:12]
         self.ingress_network = 'stm32-mtu-ingress-' + self.tag
@@ -26,8 +38,8 @@ class NetworkLab:
         self.proxy = 'stm32-mtu-proxy-' + self.tag
         self.server_alias = 'stm32-mtu-server'
         self.created = []
-        self.active_capture = None
-        self.active_capture_path = None
+        self.active_captures = []
+        self.proxy_capture_path = None
         self.rtt_probe = None
 
     @staticmethod
@@ -45,13 +57,26 @@ class NetworkLab:
             self.call(['docker', 'network', 'create', '--opt',
                        f'com.docker.network.driver.mtu={self.mtu}', self.server_network])
             self.created.append(('network', self.server_network))
-            self.call(['docker', 'run', '--detach', '--name', self.proxy,
+            proxy_command = ['docker', 'run', '--detach', '--name', self.proxy,
                        '--cap-add', 'NET_ADMIN', '--network', self.ingress_network,
                        '-p', '127.0.0.1:4443:4443', self.image,
                        'python3', '/opt/stm32-mtu/proxy.py',
-                       '--listen', '0.0.0.0:4443', '--upstream', self.server_alias + ':4443'])
+                       '--listen', '0.0.0.0:4443', '--upstream', self.server_alias + ':4443']
+            if self.down_kbps is not None:
+                proxy_command += ['--down-kbps', str(self.down_kbps),
+                                  '--up-kbps', str(self.up_kbps)]
+            self.call(proxy_command)
             self.created.append(('container', self.proxy))
             self.call(['docker', 'network', 'connect', self.server_network, self.proxy])
+            ingress_gateway = self.call(['docker', 'network', 'inspect', '--format',
+                '{{(index .IPAM.Config 0).Gateway}}', self.ingress_network])
+            self.client_interface = self.call(['docker', 'exec', self.proxy, 'python3',
+                '/opt/stm32-mtu/configure.py', 'interface', ingress_gateway])
+            if not re.fullmatch(r'[A-Za-z0-9_.-]+', self.client_interface):
+                raise ValueError('Unexpected proxy client-facing interface')
+            if self.down_kbps is not None:
+                self.call(['docker', 'exec', self.proxy, 'ethtool', '-K',
+                           self.client_interface, 'tso', 'off', 'gso', 'off', 'gro', 'off'])
             # Resolve the server-facing interface by network gateway before
             # the server container exists, never by assumed eth0/eth1 order.
             gateway = self.call(['docker', 'network', 'inspect', '--format',
@@ -76,16 +101,19 @@ class NetworkLab:
 
     def _shape(self, container, interface):
         if self.rtt_ms:
-            self.call(['docker', 'exec', container, 'tc', 'qdisc', 'replace',
-                       'dev', interface, 'root', 'netem', 'delay',
-                       f'{self.rtt_ms / 2:g}ms'])
+            command = ['docker', 'exec', container, 'tc', 'qdisc', 'replace',
+                       'dev', interface, 'root', 'netem', 'limit',
+                       str(self.queue_limit_packets)]
+            command += ['delay', f'{self.rtt_ms / 2:g}ms']
+            self.call(command)
         elif self._has_qdisc(container, interface):
             self.call(['docker', 'exec', container, 'tc', 'qdisc', 'del',
                        'dev', interface, 'root'])
 
     def _has_qdisc(self, container, interface):
-        return 'netem' in self.call(['docker', 'exec', container,
-                                    'tc', 'qdisc', 'show', 'dev', interface])
+        output = self.call(['docker', 'exec', container,
+                            'tc', 'qdisc', 'show', 'dev', interface])
+        return 'netem' in output or 'tbf' in output or 'qdisc fq ' in output
 
     def _verify_mtu(self, container, interface):
         output = self.call(['docker', 'exec', container, 'ip', '-j',
@@ -101,7 +129,8 @@ class NetworkLab:
         prefix = ['docker', 'run', '--rm', '--network', 'container:' + server,
                   '--cap-add', 'NET_ADMIN', self.image]
         self.call(prefix + ['python3', '/opt/stm32-mtu/configure.py', 'shape',
-                            'eth0', str(self.mtu), str(self.rtt_ms / 2)])
+                            'eth0', str(self.mtu), str(self.rtt_ms / 2),
+                            str(self.queue_limit_packets)])
         self.call(prefix + ['python3', '/opt/stm32-mtu/configure.py', 'verify',
                             'eth0', str(self.mtu), str(self.rtt_ms / 2)])
         self.server_qdisc = self.call(['docker', 'run', '--rm',
@@ -119,32 +148,45 @@ class NetworkLab:
                 raise RuntimeError(f'Observed RTT {median:g} ms differs from configured {self.rtt_ms} ms')
             self.rtt_probe = dict(samples_ms=samples, median_ms=median,
                                   configured_rtt_ms=self.rtt_ms,
-                                  scope='ICMP proxy-to-server private Docker link')
+                                  scope='ICMP proxy-to-server private Docker link; proxy relay pacing excluded')
 
-    def start_capture(self, server, attempt_id):
-        if self.active_capture is not None:
-            raise RuntimeError('A server-side capture is already active')
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = self.directory / (attempt_id + '-server-link.pcap')
-        if path.exists():
-            raise FileExistsError(path)
+    def _start_capture(self, namespace, interface, path):
         capture = 'stm32-mtu-capture-' + uuid.uuid4().hex[:12]
         self.call(['docker', 'run', '--detach', '--name', capture,
-                   '--network', 'container:' + server, '--cap-add', 'NET_RAW',
+                   '--network', 'container:' + namespace, '--cap-add', 'NET_RAW',
                    '-v', str(self.directory.resolve()) + ':/capture', self.image,
-                   'tcpdump', '-i', 'eth0', '-p', '-n', '-s', '0', '-U',
+                   'tcpdump', '-i', interface, '-p', '-n', '-s', '0', '-U',
                    '-w', '/capture/' + path.name, 'tcp port 4443'])
-        self.active_capture = capture
-        self.active_capture_path = path
+        self.active_captures.append((capture, path))
         for _ in range(30):
             log_result = subprocess.run(['docker', 'logs', capture], capture_output=True,
                                         text=True, timeout=10)
             logs = log_result.stdout + log_result.stderr
             if 'listening on' in logs:
-                return path
+                return
             time.sleep(0.1)
-        self.stop_capture()
-        raise RuntimeError('Server-side tcpdump did not report capture readiness')
+        raise RuntimeError('TCP capture did not report readiness: ' + capture)
+
+    def start_capture(self, server, attempt_id):
+        if self.active_captures:
+            raise RuntimeError('A server-side capture is already active')
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = self.directory / (attempt_id + '-server-link.pcap')
+        if path.exists():
+            raise FileExistsError(path)
+        self.proxy_capture_path = None
+        try:
+            self._start_capture(server, 'eth0', path)
+            if self.down_kbps is not None:
+                proxy_path = self.directory / (attempt_id + '-proxy-client-link.pcap')
+                if proxy_path.exists():
+                    raise FileExistsError(proxy_path)
+                self._start_capture(self.proxy, self.client_interface, proxy_path)
+                self.proxy_capture_path = proxy_path
+            return path
+        except BaseException:
+            self.stop_capture()
+            raise
 
     def arm_proxy(self):
         """Wait for the captured upstream TCP handshake before board permission."""
@@ -157,8 +199,9 @@ class NetworkLab:
                     scope='before board TLS permission')
 
     def stop_capture(self):
-        capture, self.active_capture = self.active_capture, None
-        if capture is not None:
+        captures, self.active_captures = self.active_captures, []
+        errors = []
+        for capture, path in reversed(captures):
             try:
                 self.call(['docker', 'stop', '--time', '3', capture], timeout=10)
                 result = subprocess.run(['docker', 'logs', capture], capture_output=True,
@@ -168,14 +211,27 @@ class NetworkLab:
                 status = dict(complete=result.returncode == 0 and match is not None,
                               kernel_drops=int(match[1]) if match else None,
                               log=logs[-3000:])
-                if self.active_capture_path is not None:
-                    self.active_capture_path.with_suffix('.json').write_text(
-                        json.dumps(status, indent=2)+'\n')
+                path.with_suffix('.json').write_text(json.dumps(status, indent=2)+'\n')
                 if not status['complete'] or status['kernel_drops']:
-                    raise RuntimeError('Server-link capture incomplete or dropped packets')
+                    errors.append('Capture incomplete or dropped packets: ' + str(path))
+            except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                errors.append(str(exc))
             finally:
-                self.call(['docker', 'rm', capture])
-                self.active_capture_path = None
+                try:
+                    self.call(['docker', 'rm', capture])
+                except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                    errors.append(str(exc))
+        if errors:
+            raise RuntimeError('; '.join(errors))
+
+    def qdisc_stats(self, server):
+        """Read cumulative counters before tearing down the server namespace."""
+        proxy = self.call(['docker', 'exec', self.proxy, 'tc', '-s', 'qdisc',
+                           'show', 'dev', self.proxy_interface])
+        server_stats = self.call(['docker', 'run', '--rm', '--network',
+                                  'container:' + server, self.image,
+                                  'tc', '-s', 'qdisc', 'show', 'dev', 'eth0'])
+        return {'proxy_egress': proxy, 'server_egress': server_stats}
 
     def stop(self):
         errors = []

@@ -1,5 +1,7 @@
 """Offline checks for proxy TCP readiness and byte-transparent relay setup."""
 import socket
+import threading
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -37,7 +39,31 @@ class ProxySocketTests(unittest.TestCase):
         self.assertEqual(events[2], ('response', b'READY\n'))
         for sock in (listener, client, upstream):
             sock.setsockopt.assert_any_call(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        relay_mock.assert_called_once_with(client, upstream)
+        relay_mock.assert_called_once_with(client, upstream, None, None)
+
+    def test_paced_relay_preserves_bytes_and_spaces_writes(self):
+        bridge, client = socket.socketpair()
+        upstream, server = socket.socketpair()
+        bridge.settimeout(3)
+        server.settimeout(3)
+        worker = threading.Thread(target=proxy.relay,
+                                  args=(client, upstream, 26, 62), daemon=True)
+        try:
+            worker.start()
+            server.sendall(b'x' * 2400)
+            server.shutdown(socket.SHUT_WR)
+            first = bridge.recv(1200)
+            first_time = time.monotonic()
+            second = bridge.recv(1200)
+            second_time = time.monotonic()
+            self.assertEqual(first + second, b'x' * 2400)
+            self.assertGreater(second_time - first_time, 0.25)
+            bridge.shutdown(socket.SHUT_WR)
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+        finally:
+            for sock in (bridge, client, upstream, server):
+                sock.close()
 
     def test_upstream_failure_never_admits_client(self):
         control = MagicMock()
