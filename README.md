@@ -9,11 +9,29 @@ and the manual validation procedure. Existing traces and captures remain readabl
 adjusted sampled energy, with separate capture/statistics CSVs for campaigns.
 See [saved-run analysis](docs/run-analysis.md) for commands and availability rules.
 
+## Reproduce the paper's energy results
+
+The companion energy data archive for *Evaluating the Energy Efficiency of
+Merkle Tree Certificates in Post-Quantum TLS for IoT* contains the campaign
+data, energy audits, isolated-operation traces and figure references. After
+extracting the archive, run the following from the extracted `energy/` directory
+using Python 3.11 in a virtual environment:
+
+```sh
+python -m pip install -r requirements.txt
+python -B reproduce.py --verify
+python -B reproduce.py
+```
+
+The reproduction command generates Tables II and V and the setup, handshake
+and application energy figures for Levels I, III and V. The archive's README
+describes the source data, timing estimates and optional sensitivity analysis.
+
 ## Isolated STM32 client cryptography
 
 After flashing the dedicated mode-15 benchmark ELF and connecting the STM32 UART,
-PF13/TGI, and STLINK-V3PWR, run a single SHA-256 smoke capture or all 23
-client-side operations:
+PF13/TGI, and STLINK-V3PWR, run a single SHA-256 smoke capture or all operations in the selected
+client-side benchmark ELF (the new EC-check ELF has 32):
 
 ```sh
 ./bin/stm32-crypto-bench --operation-id 6 --run-id sha256-check --allow-power-on

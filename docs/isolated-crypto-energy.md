@@ -131,8 +131,24 @@ The summary includes `alignment_status=PROVISIONAL`. Do not use these numbers as
 | 14–16 | ML-DSA-44/65/87 verify | 10 |
 | 17–22 | SLH-DSA SHA2-128s/192s/256s and SHAKE-128s/192s/256s verify | 10 |
 | 23–25 | SHAKE256, 512-byte input and 16/24/32-byte output | 1000 |
+| 26–28 | `wc_ecc_check_key` on imported P-256/P-384/P-521 public keys | 10 |
+| 29–31 | X9.63 EC public-key import plus `wc_ecc_check_key`, P-256/P-384/P-521 | 10 |
 
-All IDs run 5 unmeasured warmups and 10 measured batches. The fixture setup and UART output are outside each active interval. For the short primitives, 1000 calls form a resolvable burst; for the long primitives, 10 calls per batch give at least 100 calls overall. With a newly built SHAKE-capable mode-15 ELF, `--all` runs IDs 0–25, including SHAKE256. With the archived `firmware-build-01` ELF, `--all` retains IDs 0–22. The runner checks the selected ELF and the board READY operation count before starting acquisition, so a mismatched flash is rejected. Use `--shake-only` to capture only IDs 23–25.
+All IDs run 5 unmeasured warmups and 10 measured batches. The fixture setup and UART output are outside each active interval. For the short primitives, 1000 calls form a resolvable burst; for the long primitives, 10 calls per batch give at least 100 calls overall. With a SHAKE-capable mode-15 ELF, `--all` runs IDs 0–25; the legacy `firmware-build-01` ELF retains IDs 0–22. The new EC-check mode-15 ELF runs IDs 0–31. The runner checks the selected ELF and board READY operation count before acquisition, so a mismatched flash is rejected. Use `--shake-only` for IDs 23–25, `--ecc-key-check-only` for IDs 26–28, and `--ecc-import-check-only` for IDs 29–31.
+
+### EC public-key check measurements
+
+IDs 26–28 measure `wc_ecc_check_key` on a decoded public key; key decoding and RNG setup occur before the capture window. IDs 29–31 measure a repeated MTC-like sequence: initialize the RNG and ECC key, import the uncompressed X9.63 point, assign the RNG, call `wc_ecc_check_key`, then free both objects. The raw point is prepared from the existing P-256/P-384/P-521 benchmark public-key fixtures outside acquisition. This includes the wolfCrypt point-import validation and the explicit `wc_ecc_check_key` call; it does not include SPKI DER parsing, signature verification, or the surrounding MTC authority logic. Each operation runs 5 warmups and 100 measured calls (10 calls in each of 10 active windows).
+
+Build a fresh mode-15 ELF and flash it once before collecting these measurements. Use the targeted command for only the composite import/check measurements:
+
+```bash
+./bin/stm32-crypto-bench --ecc-import-check-only \
+  --elf artifacts/crypto-isolated/firmware-build-ecc-check-01/Release/wolfSSL_TLS13.elf \
+  --run-id ecc-import-check-01 --allow-power-on
+```
+
+Use `--ecc-key-check-only` to measure the check call separately, or `--all` to capture all 32 operations with the same ELF. The ELF path selects a local build; it does not flash the board.
 
 ### SHAKE comparison for SLH-DSA
 

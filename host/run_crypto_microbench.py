@@ -24,6 +24,11 @@ OPERATION_COUNT = 23  # Legacy firmware-build-01.
 SHAKE_OPERATION_IDS = (23, 24, 25)
 SHAKE_OPERATION_COUNT = SHAKE_OPERATION_IDS[-1] + 1
 SHAKE_ELF_MARKER = b"512B-to-32B"
+ECC_CHECK_OPERATION_IDS = (26, 27, 28)
+ECC_IMPORT_CHECK_OPERATION_IDS = (29, 30, 31)
+ECC_OPERATION_IDS = ECC_CHECK_OPERATION_IDS + ECC_IMPORT_CHECK_OPERATION_IDS
+ECC_OPERATION_COUNT = ECC_OPERATION_IDS[-1] + 1
+ECC_ELF_MARKER = b"ec_public_key_import_check"
 CSV_FIELDS = ('run_id','firmware_sha256','primitive','variant','batch_id','phase',
               'calls','energy_j','duration_s','status','sample_rate_hz',
               'voltage_reference_v','alignment','capture_directory')
@@ -132,7 +137,7 @@ def ready_operation_count(line):
         return OPERATION_COUNT
     if len(parts)==3 and parts[:2]==['READY','crypto-bench-v1']:
         count=int(parts[2])
-        if count in (OPERATION_COUNT,SHAKE_OPERATION_COUNT):
+        if count in (OPERATION_COUNT,SHAKE_OPERATION_COUNT,ECC_OPERATION_COUNT):
             return count
     raise ValueError('Invalid benchmark READY operation count: '+line)
 
@@ -242,7 +247,12 @@ def validate_elf(path):
 def operation_count_from_elf(path):
     # The SHAKE variant string is present in the ELF when IDs 23–25 exist.
     # Old build manifests did not record the operation count.
-    return SHAKE_OPERATION_COUNT if SHAKE_ELF_MARKER in path.read_bytes() else OPERATION_COUNT
+    contents=path.read_bytes()
+    if ECC_ELF_MARKER in contents:
+        return ECC_OPERATION_COUNT
+    if SHAKE_ELF_MARKER in contents:
+        return SHAKE_OPERATION_COUNT
+    return OPERATION_COUNT
 
 
 def open_board_uart(serial_module, device):
@@ -314,7 +324,11 @@ def main():
     choice.add_argument('--operation-id',type=int)
     choice.add_argument('--all',action='store_true')
     choice.add_argument('--shake-only',action='store_true',
-                        help='Capture SHAKE256 with 512-byte input and 16/24/32-byte output; requires new mode-15 ELF')
+                        help='Capture SHAKE256 with 512-byte input and 16/24/32-byte output; requires SHAKE mode-15 ELF')
+    choice.add_argument('--ecc-key-check-only',action='store_true',
+                        help='Capture wc_ecc_check_key for P-256/P-384/P-521; requires ECC-check ELF')
+    choice.add_argument('--ecc-import-check-only',action='store_true',
+                        help='Capture EC public-key import plus wc_ecc_check_key for P-256/P-384/P-521')
     choice.add_argument('--probe-only',action='store_true',
                         help='Check benchmark UART READY without starting V3PWR capture')
     parser.add_argument('--output-root',type=Path,default=Path('artifacts/crypto-isolated'))
@@ -329,8 +343,8 @@ def main():
     args=parser.parse_args()
     if args.resume and not args.all:
         parser.error('--resume requires --all')
-    if args.operation_id is not None and not 0<=args.operation_id<=SHAKE_OPERATION_IDS[-1]:
-        parser.error(f'Operation ID must be 0..{SHAKE_OPERATION_IDS[-1]}')
+    if args.operation_id is not None and not 0<=args.operation_id<ECC_OPERATION_COUNT:
+        parser.error(f'Operation ID must be 0..{ECC_OPERATION_COUNT-1}')
     try:
         from serial.tools import list_ports
         available=list(list_ports.comports())
@@ -341,7 +355,10 @@ def main():
             firmware_hash=validate_elf(args.elf)
             args.operation_count=operation_count_from_elf(args.elf)
             if (args.shake_only or args.operation_id in SHAKE_OPERATION_IDS) and args.operation_count<SHAKE_OPERATION_COUNT:
-                raise ValueError('Selected ELF has no SHAKE operations; build and select the new mode-15 ELF')
+                raise ValueError('Selected ELF has no SHAKE operations; build and select the SHAKE mode-15 ELF')
+            if ((args.ecc_key_check_only or args.ecc_import_check_only or
+                 args.operation_id in ECC_OPERATION_IDS) and args.operation_count<ECC_OPERATION_COUNT):
+                raise ValueError('Selected ELF has no EC key-check operations; build and select the new mode-15 ELF')
             args.uart_port,args.meter_port=resolve_ports(
                 args.uart_port,args.meter_port,available,metadata)
     except (OSError,ValueError,ImportError) as exc:
@@ -378,7 +395,10 @@ def main():
         return
     with open_board_uart(serial,args.uart_port) as connection:
         operations=(range(start_id,args.operation_count) if args.all else
-                    SHAKE_OPERATION_IDS if args.shake_only else (args.operation_id,))
+                    SHAKE_OPERATION_IDS if args.shake_only else
+                    ECC_CHECK_OPERATION_IDS if args.ecc_key_check_only else
+                    ECC_IMPORT_CHECK_OPERATION_IDS if args.ecc_import_check_only else
+                    (args.operation_id,))
         for op_id in operations:
             print(f'Capturing operation {op_id}/{args.operation_count-1}',flush=True)
             try:

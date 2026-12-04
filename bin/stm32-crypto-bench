@@ -17,7 +17,7 @@ fi
 selection=0
 for argument do
     case "$argument" in
-        --all|--shake-only|--operation-id|--operation-id=*|--probe-only|-h|--help) selection=1 ;;
+        --all|--shake-only|--ecc-key-check-only|--ecc-import-check-only|--operation-id|--operation-id=*|--probe-only|-h|--help) selection=1 ;;
     esac
 done
 if [ "$selection" -eq 0 ]; then

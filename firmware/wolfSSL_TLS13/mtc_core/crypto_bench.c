@@ -25,7 +25,11 @@
 #define BENCH_CORE_COUNT 11u
 #define BENCH_SHAKE_FIRST (BENCH_CORE_COUNT + LAB_CRYPTO_BENCH_VECTOR_COUNT)
 #define BENCH_SHAKE_VARIANTS 3u
-#define BENCH_COUNT (BENCH_SHAKE_FIRST + BENCH_SHAKE_VARIANTS)
+#define BENCH_ECC_CHECK_FIRST (BENCH_SHAKE_FIRST + BENCH_SHAKE_VARIANTS)
+#define BENCH_ECC_PROFILE_COUNT 3u
+#define BENCH_ECC_IMPORT_CHECK_FIRST (BENCH_ECC_CHECK_FIRST + BENCH_ECC_PROFILE_COUNT)
+#define BENCH_ECC_VARIANTS (2u * BENCH_ECC_PROFILE_COUNT)
+#define BENCH_COUNT (BENCH_ECC_CHECK_FIRST + BENCH_ECC_VARIANTS)
 
 typedef struct { uint32_t tick, cycle; } BenchPoint;
 static struct {
@@ -40,12 +44,15 @@ static struct {
     byte input[512], output[512], expected[512];
     byte tag[16], expected_tag[16], key[16], iv[12];
     byte digest[64], ct[WC_ML_KEM_768_CIPHER_TEXT_SIZE], ss[WC_ML_KEM_SS_SZ];
+    byte ecc_point[133];
+    word32 ecc_point_len;
     byte expected_ss[WC_ML_KEM_SS_SZ];
     word32 out_len;
     const LabCryptoBenchVector *vector;
     int variant, valid;
     uint8_t rng_ready, xkey_ready, xpeer_ready, kem_ready, ecc_ready;
     uint8_t mldsa_ready, slh_ready, aes_ready;
+    unsigned ecc_profile;
 } ctx;
 static volatile uint32_t bench_sink;
 static const char *const core_name[BENCH_CORE_COUNT] = {
@@ -56,6 +63,12 @@ static const char *const core_name[BENCH_CORE_COUNT] = {
 static const char *const core_variant[BENCH_CORE_COUNT] = {
     "X25519", "X25519", "ML-KEM-768", "ML-KEM-768",
     "512B", "512B", "512B", "512B", "512B", "512B", "42B"
+};
+static const char *const ecc_profile_name[BENCH_ECC_PROFILE_COUNT] = {
+    "P-256", "P-384", "P-521"
+};
+static const int bench_ecc_curve_ids[BENCH_ECC_PROFILE_COUNT] = {
+    ECC_SECP256R1, ECC_SECP384R1, ECC_SECP521R1
 };
 static const char *const signature_variant[LAB_CRYPTO_BENCH_VECTOR_COUNT] = {
     "P-256-SHA-256", "P-384-SHA-384", "P-521-SHA-512",
@@ -90,11 +103,12 @@ static void report_window(UART_HandleTypeDef *uart,unsigned id,unsigned batch,
     static const char *const shake_variant[BENCH_SHAKE_VARIANTS] = {
         "512B-to-16B", "512B-to-24B", "512B-to-32B"
     };
-    const char *name=id<BENCH_CORE_COUNT?core_name[id]:
-                     id<BENCH_SHAKE_FIRST?"signature_verify":"shake256";
-    const char *variant=id<BENCH_CORE_COUNT?core_variant[id]:
-                        id<BENCH_SHAKE_FIRST?signature_variant[id-BENCH_CORE_COUNT]:
-                        shake_variant[id-BENCH_SHAKE_FIRST];
+    const char *name; const char *variant;
+    if(id<BENCH_CORE_COUNT) { name=core_name[id]; variant=core_variant[id]; }
+    else if(id<BENCH_SHAKE_FIRST) { name="signature_verify"; variant=signature_variant[id-BENCH_CORE_COUNT]; }
+    else if(id<BENCH_ECC_CHECK_FIRST) { name="shake256"; variant=shake_variant[id-BENCH_SHAKE_FIRST]; }
+    else if(id<BENCH_ECC_IMPORT_CHECK_FIRST) { name="ec_public_key_check"; variant=ecc_profile_name[id-BENCH_ECC_CHECK_FIRST]; }
+    else { name="ec_public_key_import_check"; variant=ecc_profile_name[id-BENCH_ECC_IMPORT_CHECK_FIRST]; }
     (void)snprintf(line,sizeof(line),"W,%u,%s,%s,%u,%s,%u,%lu,%lu,%lu,%lu,%d\n",
                    id,name,variant,batch,phase,calls,(unsigned long)start.tick,
                    (unsigned long)start.cycle,(unsigned long)end.tick,
@@ -176,7 +190,39 @@ static int setup(unsigned id)
             ctx.slh_ready=1u;
             ret=wc_SlhDsaKey_ImportPublic(&ctx.slh,ctx.vector->key,ctx.vector->key_len);
         }
+    } else if(id>=BENCH_ECC_CHECK_FIRST) {
+        unsigned profile=id<BENCH_ECC_IMPORT_CHECK_FIRST?
+            id-BENCH_ECC_CHECK_FIRST:id-BENCH_ECC_IMPORT_CHECK_FIRST;
+        word32 point_len=sizeof(ctx.ecc_point);
+        ctx.ecc_profile=profile;
+        ctx.vector=&lab_crypto_bench_vectors[profile];
+        ret=wc_ecc_init(&ctx.ecc);if(ret)return ret;ctx.ecc_ready=1u;
+        ret=wc_EccPublicKeyDecode(ctx.vector->key,&index,&ctx.ecc,ctx.vector->key_len);
+        if(ret)return ret;
+        ret=wc_ecc_set_rng(&ctx.ecc,&ctx.rng);if(ret)return ret;
+        if(id>=BENCH_ECC_IMPORT_CHECK_FIRST) {
+            ret=wc_ecc_export_x963(&ctx.ecc,ctx.ecc_point,&point_len);
+            if(ret)return ret;
+            ctx.ecc_point_len=point_len;
+            (void)wc_ecc_free(&ctx.ecc);ctx.ecc_ready=0u;
+            (void)wc_FreeRng(&ctx.rng);ctx.rng_ready=0u;
+        }
     }
+    return ret;
+}
+static int ecc_import_check(void)
+{
+    WC_RNG rng; ecc_key key; int rng_ready=0,key_ready=0,ret;
+    ret=wc_InitRng(&rng);if(ret)return ret;rng_ready=1;
+    ret=wc_ecc_init(&key);if(ret)goto done;key_ready=1;
+    ret=wc_ecc_import_x963_ex(ctx.ecc_point,ctx.ecc_point_len,&key,
+                               bench_ecc_curve_ids[ctx.ecc_profile]);
+    if(ret)goto done;
+    ret=wc_ecc_set_rng(&key,&rng);if(ret)goto done;
+    ret=wc_ecc_check_key(&key);
+done:
+    if(key_ready)(void)wc_ecc_free(&key);
+    if(rng_ready)(void)wc_FreeRng(&rng);
     return ret;
 }
 static int call(unsigned id)
@@ -217,7 +263,7 @@ static int call(unsigned id)
         ret=wc_HKDF(WC_SHA256,ctx.input,32u,ctx.key,sizeof(ctx.key),
                     ctx.input+32u,10u,ctx.output,42u);
         if(!ret)bench_sink^=ctx.output[0];
-    } else if(id>=BENCH_SHAKE_FIRST) {
+    } else if(id>=BENCH_SHAKE_FIRST && id<BENCH_ECC_CHECK_FIRST) {
         wc_Shake shake;
         word32 output_len=16u+8u*(id-BENCH_SHAKE_FIRST);
         ret=wc_InitShake256(&shake,NULL,INVALID_DEVID);
@@ -226,6 +272,10 @@ static int call(unsigned id)
         if(!ret)ret=wc_Shake256_Final(&shake,ctx.digest,output_len);
         wc_Shake256_Free(&shake);
         if(!ret)bench_sink^=ctx.digest[0];
+    } else if(id>=BENCH_ECC_CHECK_FIRST && id<BENCH_ECC_IMPORT_CHECK_FIRST) {
+        ret=wc_ecc_check_key(&ctx.ecc);
+    } else if(id>=BENCH_ECC_IMPORT_CHECK_FIRST) {
+        ret=ecc_import_check();
     } else {
         unsigned profile=ctx.vector->profile;
         if(profile<3u) {
@@ -249,6 +299,7 @@ static int call(unsigned id)
 }
 static unsigned calls_per_batch(unsigned id)
 {
+    if(id>=BENCH_ECC_CHECK_FIRST)return 10u;
     if(id>=BENCH_SHAKE_FIRST)return 1000u;
     if(id>=BENCH_CORE_COUNT && lab_crypto_bench_vectors[id-BENCH_CORE_COUNT].profile>=6u)return 10u;
     if(id>=BENCH_CORE_COUNT || id<=3u)return 10u;

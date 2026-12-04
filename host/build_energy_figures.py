@@ -46,13 +46,13 @@ NEW_B = (
 APP = (('Send 1000 B (application)','app_send','#C66D4C'),
        ('Receive 1000 B (application)','app_receive','#7A58A0'))
 PREP_COMPONENTS = (
-    ('CA / authority load','credential_load','#496985'),
+    ('Trust-anchor registration / MTC authority validation','credential_load','#496985'),
     ('Landmark import','landmark_import','#6A9D78'),
-    ('Trust-anchor signature verification','x509_verify_outside_load','#C28C4E'),
+    ('Trust-anchor registration','x509_verify_outside_load','#C28C4E'),
     ('Other preparation and gaps','other_preparation','#C9D0D8'),
 )
 PREP_FIGURE_COMPONENTS = (
-    ('X25519 and ML-KEM key-share setup','A','#8265A8'),
+    ('X25519 and ML-KEM key-share generation','A','#8265A8'),
 ) + PREP_COMPONENTS
 
 # These are inclusive call spans. They are useful on their own, but may contain
@@ -248,17 +248,23 @@ def configure_style():
                          'figure.facecolor':'white','axes.facecolor':'white'})
 
 
-def case_offset(index, count):
-    return (index-(count-1)/2)*.34
+def case_offset(index, count, spacing=.34):
+    return (index-(count-1)/2)*spacing
 
 
-def axes_style(fig,ax,sigs,ylim,cases):
-    ax.set_ylabel('Estimated energy (mJ)',labelpad=10)
+def axes_style(fig,ax,sigs,ylim,cases,enlarged=False):
+    if enlarged:
+        ax.set_ylabel('Estimated energy (mJ)',fontsize=12.5,labelpad=5)
+    else:
+        ax.set_ylabel('Estimated energy (mJ)',labelpad=10)
     ax.set_ylim(0,ylim)
     ax.set_axisbelow(True)
     ax.yaxis.grid(True,color='#E7EBEF',linewidth=.8)
     ax.spines[['top','right','bottom']].set_visible(False)
     ax.tick_params(axis='x',length=0,pad=43)
+    if enlarged:
+        ax.tick_params(axis='x',labelsize=12)
+        ax.tick_params(axis='y',labelsize=11.5)
     ax.yaxis.set_major_formatter(FuncFormatter(lambda x,_:f'{x:.0f}'))
     ax.set_xticks([i*1.55 for i in range(len(sigs))],
                   [s.replace('/',' / ').replace('SLH-DSA-','SLH-DSA\n') for s in sigs])
@@ -266,9 +272,9 @@ def axes_style(fig,ax,sigs,ylim,cases):
     case_labels={'x509':'X.509','mtc-standalone':'Standalone','mtc-landmark':'Landmark'}
     for i in range(len(sigs)):
         for j,case in enumerate(cases):
-            ax.text(i*1.55+case_offset(j,len(cases)),-.035,
+            ax.text(i*1.55+case_offset(j,len(cases),.44 if enlarged else .34),-.035,
                     case_labels[case],
-                    ha='center',va='top',fontsize=8.3,weight='bold',
+                    ha='center',va='top',fontsize=9.5 if enlarged else 8.3,weight='bold',
                     color=CASE_COLORS[CASES.index(case)],transform=ax.get_xaxis_transform())
     fig.subplots_adjust(left=.08,right=.98,top=.78,bottom=.25)
 
@@ -314,7 +320,8 @@ def group_detailed_handshake(rows):
         'g_certificate': ('certificate_processing_inclusive',),
         'g_certificate_verify': ('certificate_verify_processing',),
         'g_key_establishment': ('mlkem_decaps', 'x25519_shared_secret', 'hkdf'),
-        'g_record_io': ('record_decrypt', 'tls_send_callback', 'tls_receive_callback'),
+        'g_record_decrypt': ('record_decrypt',),
+        'g_transport_callbacks': ('tls_send_callback', 'tls_receive_callback'),
         'g_hello_finished': ('client_hello_remaining', 'server_hello_remaining',
                              'encrypted_extensions_remaining', 'process_reply_remaining',
                              'server_finished_processing', 'client_finished_build_send'),
@@ -334,16 +341,18 @@ def stacked(rows,level,out,detailed=False):
     fig,ax=plt.subplots(figsize=(15.5,8.4))
     subtitle=f'Adjusted estimate · {cohort_label(rows,groups)} · ±1 SD of the displayed total'
     roman_level={'L1':'I','L3':'III','L5':'V'}[level]
-    fig.text(.5,.965,f'TLS Handshake and 1000-byte transfer · Level {roman_level}',fontsize=18,weight='bold',ha='center',va='top')
+    if not detailed:
+        fig.text(.5,.965,f'TLS Handshake and 1000-byte transfer · Level {roman_level}',fontsize=18,weight='bold',ha='center',va='top')
   #  fig.text(.08,.925,subtitle,fontsize=10.2,color='#4A5A68',ha='left',va='top')
     if detailed:
         group_detailed_handshake(rows)
         components = [
-            ('Certificate', 'g_certificate', '#3D70A3'),
-            ('CertificateVerify', 'g_certificate_verify', '#E39A45'),
-            ('Hybrid key establishment', 'g_key_establishment', '#53A07A'),
-            ('TLS record and I/O', 'g_record_io', '#A63365'),
-            ('Hello, extensions and Finished', 'g_hello_finished', '#A575B5'),
+            ('Certificate processing', 'g_certificate', '#3D70A3'),
+            ('CertificateVerify processing', 'g_certificate_verify', '#E39A45'),
+            ('Hybrid key establishment', 'g_key_establishment', '#32935D'),
+            ('TLS record decryption', 'g_record_decrypt', '#2A9CC2'),
+            ('TLS transport callbacks', 'g_transport_callbacks', '#A63365'),
+            ('Handshake message handling', 'g_hello_finished', '#A575B5'),
             ('Unattributed handshake', 'd_unattributed_B', '#C9D0D8'),
             ('Application data (1000 B each way)', 'app_total', '#C66D4C'),
         ]
@@ -352,11 +361,11 @@ def stacked(rows,level,out,detailed=False):
         components+=list(APP)
     maximum=max((r['B']+r['app_total'])*1000 for r in rows)
     ymax=math.ceil(maximum*1.14/50)*50
-    axes_style(fig,ax,sigs,ymax,cases)
+    axes_style(fig,ax,sigs,ymax,cases,enlarged=detailed)
     for i,sig in enumerate(sigs):
         for j,case in enumerate(cases):
             group=groups[(sig,case)]
-            x=i*1.55+case_offset(j,len(cases))
+            x=i*1.55+case_offset(j,len(cases),.44 if detailed else .34)
             bottom=0.0
             b_mean=stats.mean(r['B']*1000 for r in group)
             for label,key,color in components:
@@ -370,9 +379,9 @@ def stacked(rows,level,out,detailed=False):
             totals=[(r['B']+r['app_total'])*1000 for r in group]
             if abs(bottom-stats.mean(totals))>1e-7: raise ValueError('Total stack mismatch')
             ax.errorbar(x,bottom,yerr=stats.stdev(totals),fmt='none',color='#25323D',capsize=3,linewidth=1)
-            ax.text(x,bottom+ymax*.014,f'{bottom:.1f}'.replace('.',','),ha='center',fontsize=9.2)
-    fig.legend(loc='upper center',bbox_to_anchor=(.5,.885),ncol=3 if detailed else 5,
-               frameon=False,fontsize=8.8 if len(components)>12 else 9.1,
+            ax.text(x,bottom+ymax*.014,f'{bottom:.1f}'.replace('.',','),ha='center',fontsize=10.5 if detailed else 9.2)
+    fig.legend(loc='upper center',bbox_to_anchor=(.5,.85 if detailed else .885),ncol=4 if detailed else 5,
+               frameon=False,fontsize=10.5 if detailed else (8.8 if len(components)>12 else 9.1),
                columnspacing=1.0,handlelength=1.5)
     #fig.text(.08,.045,'The dark line marks the end of B. The upper segments are application send and receive, after the handshake.',
     #         fontsize=9.5,color='#4A5A68')
@@ -390,7 +399,7 @@ def preparation_figure(rows,level,out):
     sigs,groups,cases=grouped(rows)
     fig,ax=plt.subplots(figsize=(15.5,7.5))
     roman_level={'L1':'I','L3':'III','L5':'V'}[level]
-    fig.text(.5,.965,f'Handshake Setup · Level {roman_level}',fontsize=18,weight='bold',ha='center',va='top')
+    #fig.text(.5,.965,f'Handshake Setup · Level {roman_level}',fontsize=18,weight='bold',ha='center',va='top')
     #fig.text(.08,.925,f'time_ready to connect_begin, including key-share setup · {cohort_label(rows,groups)} · mean ± sample SD',
      #        fontsize=10.2,color='#4A5A68',ha='left',va='top')
     summaries=[]
@@ -401,10 +410,10 @@ def preparation_figure(rows,level,out):
             summaries.append((sig,case,group,stats.mean(values),stats.stdev(values)))
     maximum=max(mean+sd for _,_,_,mean,sd in summaries)
     ymax=max(1,math.ceil(maximum*1.22/10)*10)
-    axes_style(fig,ax,sigs,ymax,cases)
+    axes_style(fig,ax,sigs,ymax,cases,enlarged=True)
     data=[]
     for sig,case,group,mean,sd in summaries:
-        x=sigs.index(sig)*1.55+case_offset(cases.index(case),len(cases))
+        x=sigs.index(sig)*1.55+case_offset(cases.index(case),len(cases),.44)
         bottom=0.0
         for label,key,color in PREP_FIGURE_COMPONENTS:
             values=[r[key if key == 'A' else 'prep_'+key]*1000 for r in group]
@@ -420,8 +429,8 @@ def preparation_figure(rows,level,out):
         if abs(bottom-mean)>1e-7:
             raise ValueError('Pre-handshake stack does not reconstruct')
         ax.errorbar(x,mean,yerr=sd,fmt='none',color='#25323D',capsize=3,linewidth=1)
-        ax.text(x,mean+sd+ymax*.014,f'{mean:.2f}',ha='center',va='bottom',fontsize=9,color='#1B2A36')
-    fig.legend(loc='upper center',bbox_to_anchor=(.5,.89),ncol=4,frameon=False,fontsize=9,
+        ax.text(x,mean+sd+ymax*.014,f'{mean:.2f}',ha='center',va='bottom',fontsize=10.5,color='#1B2A36')
+    fig.legend(loc='upper center',bbox_to_anchor=(.5,.82),ncol=4,frameon=False,fontsize=10.5,
                columnspacing=1.0,handlelength=1.5)
     #fig.text(.08,.045,'Key-share setup includes X25519 and ML-KEM key generation. Components are disjoint; other includes gaps.',
      #        fontsize=9.5,color='#4A5A68')
