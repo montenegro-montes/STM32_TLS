@@ -43,10 +43,17 @@ void lab_energy_handshake_level(uint8_t high)
 void lab_energy_event(uint8_t event)
 {
 #if LAB_ENERGY_GPIO_ENABLED
+#ifdef LAB_TAU_HANDSHAKE_GPIO
+    /* Dedicated no-meter timing build: PF13 brackets wolfSSL_connect().
+     * This deliberately replaces the meter trigger's hold-high semantics. */
+    if (event == LAB_EV_CONNECT_BEGIN) lab_energy_handshake_level(1u);
+    else if (event == LAB_EV_CONNECT_END) lab_energy_handshake_level(0u);
+#else
     if (trigger_selected && event == LAB_EV_ENERGY_SYNC)
         HAL_GPIO_WritePin(LAB_ENERGY_GPIO_PORT, LAB_ENERGY_GPIO_PIN, GPIO_PIN_SET);
     /* Hold high through cleanup/report. Next reset occurs after host stop/disarm.
      * TGI accepts either edge, so there must be no end-of-TLS falling edge. */
+#endif
 #else
     (void)event;
 #endif

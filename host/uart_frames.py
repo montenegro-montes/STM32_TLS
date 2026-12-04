@@ -234,7 +234,7 @@ UART_FAULT_REASONS = {0: 'none', 1: 'rx_start_failed', 2: 'rx_abort_failed',
 
 def parse_uart_diagnostics(payload):
     """Decode a bounded post-attempt snapshot, separate from TLS DATA."""
-    if len(payload) != 65 or payload[16] != 1:
+    if (len(payload), payload[16] if len(payload) > 16 else None) not in ((65, 1), (85, 2), (85, 3), (117, 4)):
         raise ValueError('Invalid UART diagnostics version/length')
     names = ('rx_fault', 'overflow_count', 'hal_error', 'framing_errors',
              'stale_frames', 'rx_high_water', 'rx_buffered', 'rx_capacity',
@@ -246,7 +246,24 @@ def parse_uart_diagnostics(payload):
             report['rx_high_water'] >= capacity or report['rx_buffered'] >= capacity or
             report['first_fault_reason'] not in UART_FAULT_REASONS):
         raise ValueError('Invalid UART diagnostics values')
-    report.update(boot_id=payload[:8].hex(),session_id=payload[8:16].hex(),version=1,
+    if payload[16] in (2, 3, 4):
+        report['tau_isr_cycles'] = int.from_bytes(payload[65:73], 'big')
+        report['tau_isr_calls'] = int.from_bytes(payload[73:77], 'big')
+        report['flash_acr'] = int.from_bytes(payload[77:81], 'big')
+        report['scb_ccr'] = int.from_bytes(payload[81:85], 'big')
+        report['tau_isr_window'] = ('connect_begin_to_connect_end' if payload[16] in (3, 4)
+                                    else 'transport_session')
+        if report['tau_isr_calls'] > report['rx_bytes'] + report['overflow_count']:
+            raise ValueError('Invalid ISR callback count')
+    if payload[16] == 4:
+        report['irq_body_cycles'] = int.from_bytes(payload[85:93], 'big')
+        report['irq_calls'] = int.from_bytes(payload[93:97], 'big')
+        for name, offset in (('probe_base_cycles', 97), ('probe_inner_cycles', 101),
+                             ('probe_total_cycles', 105), ('probe_entry_approx_cycles', 109),
+                             ('nvic_overhead_cycles', 113)):
+            report[name] = int.from_bytes(payload[offset:offset+4], 'big')
+        report['nvic_overhead_scope'] = 'synthetic IRQ estimate including C prologue/epilogue'
+    report.update(boot_id=payload[:8].hex(),session_id=payload[8:16].hex(),version=payload[16],
                   first_fault=UART_FAULT_REASONS[report['first_fault_reason']],
                   source='STM32 post-attempt snapshot; no reset persistence')
     return report

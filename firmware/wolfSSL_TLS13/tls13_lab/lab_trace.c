@@ -2,6 +2,8 @@
 #include "lab_energy.h"
 #include "lab_runtime.h"
 #include "lab_metrics.h"
+#include "tau_bench.h"
+#include "tau_irq_probe.h"
 #include <string.h>
 
 #define LAB_TRACE_CAP 40u
@@ -26,6 +28,10 @@ typedef struct {
 static LabMetricEntry metrics[LAB_METRIC_CAP];
 static uint16_t metric_count, metric_top=LAB_METRIC_NONE;
 static uint8_t metric_overflow;
+#ifdef LAB_TAU_PROCESS_GPIO
+static uint8_t metric_gpio_marked[LAB_METRIC_CAP];
+static uint16_t metric_gpio_depth;
+#endif
 
 LabMetricScope lab_metric_begin(uint8_t kind,uint32_t algorithm,uint16_t position)
 {
@@ -39,6 +45,12 @@ LabMetricScope lab_metric_begin(uint8_t kind,uint32_t algorithm,uint16_t positio
  p->position=position==LAB_METRIC_NONE && metric_top!=LAB_METRIC_NONE ?
      metrics[metric_top].position:position;
  p->start_tick=HAL_GetTick();p->start_cycle=cycle_valid?DWT->CYCCNT:0;
+#ifdef LAB_TAU_PROCESS_GPIO
+ if(connect_open && (kind==LAB_M_AEAD_DECRYPT || kind==LAB_M_TRANSCRIPT_HASH)){
+     if(metric_gpio_depth++==0u)GPIOC->BSRR=GPIO_PIN_9;
+     metric_gpio_marked[scope.slot]=1u;
+ } else metric_gpio_marked[scope.slot]=0u;
+#endif
  metric_top=scope.slot;return scope;
 }
 int lab_metric_return(LabMetricScope *scope,int result)
@@ -51,6 +63,12 @@ void lab_metric_end(LabMetricScope *scope)
  LabMetricEntry *p=&metrics[scope->slot];
  p->end_cycle=cycle_valid?DWT->CYCCNT:0;p->end_tick=HAL_GetTick();
  p->result=scope->result;p->flags=1u;
+#ifdef LAB_TAU_PROCESS_GPIO
+ if(metric_gpio_marked[scope->slot] && metric_gpio_depth){
+     if(--metric_gpio_depth==0u)GPIOC->BSRR=(uint32_t)GPIO_PIN_9<<16;
+     metric_gpio_marked[scope->slot]=0u;
+ }
+#endif
  if(scope->valid && scope->result==0)p->flags|=(uint8_t)(2u|(*scope->valid==1?4u:0u));
  if(metric_top!=scope->slot)metric_overflow=1;
  metric_top=scope->previous;scope->slot=LAB_METRIC_NONE;
@@ -71,8 +89,14 @@ void lab_trace_begin(void)
     lab_energy_init();
     lab_energy_handshake_level(0u);
     count=overflow=0;active=1;
+#ifdef LAB_TAU_IRQ_GPIO
+    tau_irq_gpio_active=0;
+#endif
     connect_open=close_open=0;
     metric_count=0;metric_top=LAB_METRIC_NONE;metric_overflow=0;
+#ifdef LAB_TAU_PROCESS_GPIO
+    metric_gpio_depth=0;GPIOC->BSRR=(uint32_t)GPIO_PIN_9<<16;
+#endif
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     if (!cycle_initialized) { DWT->CYCCNT=0; cycle_initialized=1u; }
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
@@ -83,6 +107,17 @@ void lab_trace_mark(uint8_t event)
 {
     uint8_t slot=count;
     if(!active)return;
+#ifdef LAB_TAU_IRQ_GPIO
+    if(event==LAB_EV_CONNECT_BEGIN){
+        tau_isr_cycles=0; tau_isr_calls=0; tau_irq_gpio_active=1;
+    } else if(event==LAB_EV_CONNECT_END){
+        tau_irq_gpio_active=0;
+    }
+#endif
+#ifdef LAB_TAU_IRQ_PROBE
+    if(event==LAB_EV_CONNECT_BEGIN)tau_irq_probe_reset();
+    else if(event==LAB_EV_CONNECT_END)tau_irq_probe_stop();
+#endif
     if(event==LAB_EV_CONNECT_BEGIN)connect_open=1;
     if(event==LAB_EV_CONNECT_END)connect_open=0;
     if(event==LAB_EV_CLOSE_BEGIN)close_open=1;
@@ -133,7 +168,13 @@ int lab_trace_report(UART_HandleTypeDef *uart, UartTlsIo *io,
 {
     uint8_t payload[48u+LAB_TRACE_CAP*9u];
     uint8_t boot[8], session[8], n=count;
+#ifdef LAB_TAU_IRQ_PROBE
+    uint8_t uart_report[117];
+#elif defined(LAB_TAU_ISR_METRICS)
+    uint8_t uart_report[85];
+#else
     uint8_t uart_report[65];
+#endif
     uint32_t i, offset=(mode==19u||mode==20u)?48u:44u;
     int ret;
     if(!uart||!io||!io->session_ready)return -1;
@@ -144,12 +185,32 @@ int lab_trace_report(UART_HandleTypeDef *uart, UartTlsIo *io,
     active=0;
     memcpy(boot,io->boot_id,8);memcpy(session,io->session_id,8);
     /* Snapshot before io_start clears transport state. Export outside TLS windows. */
-    memcpy(uart_report,boot,8);memcpy(uart_report+8,session,8);uart_report[16]=1;
+    memcpy(uart_report,boot,8);memcpy(uart_report+8,session,8);
+#ifdef LAB_TAU_IRQ_PROBE
+    uart_report[16]=4; /* Adds synthetic IRQ calibration and full UART handler. */
+#elif defined(LAB_TAU_ISR_METRICS)
+#ifdef LAB_TAU_IRQ_GPIO
+    uart_report[16]=3; /* ISR counters and PC8 pulses cover connect_begin to connect_end. */
+#else
+    uart_report[16]=2;
+#endif
+#else
+    uart_report[16]=1;
+#endif
     { uint32_t values[12]={io->rx_fault,io->overflow_count,io->hal_error,
         io->framing_errors,io->stale_frames,io->rx_high_water,
         (io->head-io->tail)&(UART_TLS_RX_CAPACITY-1u),UART_TLS_RX_CAPACITY,
         io->first_fault_reason,io->first_fault_tick,io->rx_bytes,io->tx_bytes};
       for(uint32_t j=0;j<12u;++j)put32(uart_report+17u+4u*j,values[j]); }
+#ifdef LAB_TAU_ISR_METRICS
+    put64(uart_report+65,tau_isr_cycles);
+    put32(uart_report+73,tau_isr_calls);
+    put32(uart_report+77,FLASH->ACR);
+    put32(uart_report+81,SCB->CCR);
+#endif
+#ifdef LAB_TAU_IRQ_PROBE
+    tau_irq_report(uart_report+85);
+#endif
     if(uart_tls_io_start(io,uart)!=HAL_OK)return -1;
     if(uart_tls_frame_send(io,20u,uart_report,sizeof(uart_report))!=0){
         (void)uart_tls_io_stop(io);return -1;

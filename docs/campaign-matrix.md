@@ -14,6 +14,13 @@ The matrix requires an existing bundle; it never builds or flashes firmware.
 ./bin/stm32-campaign-matrix --elf firmware/wolfSSL_TLS13/Release/wolfSSL_TLS13.elf --warmups 5 --handshakes 30
 ```
 
+For TLS timing with the board only, start a separate checkpoint with
+`--new-matrix --no-meter --baud 115200` and the ELF and fixture bundle used by
+the flashed firmware. This mode requires all warmup and measured handshakes to
+succeed and records current capture as `not_requested`; it does not produce
+energy measurements. Resume with the same options and `--resume-state` instead
+of `--new-matrix`. The checkpoint pins the measurement mode and baud.
+
 Press Ctrl+C once when leaving. The wrapper forwards SIGINT to the owned
 campaign process group and waits for the existing runner's bridge/container
 cleanup. Progress is saved atomically in `artifacts/matrix/matrix-*.json`.

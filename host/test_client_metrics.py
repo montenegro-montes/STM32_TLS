@@ -25,6 +25,13 @@ def report():
 
 
 class ClientMetricTests(unittest.TestCase):
+    def test_live_decrypt_and_transcript_bytes_survive_metric_decode(self):
+        data = assemble_metrics(report(), [fragment([
+            row(kind=14, result=0, size=11118),
+            row(kind=30, result=0, size=11113),
+        ])])
+        self.assertEqual([span['bytes'] for span in data['spans']], [11118, 11113])
+
     def test_extended_tls_and_uart_kinds_preserve_parent_and_bytes(self):
         self.assertEqual([OPERATIONS[k] for k in range(36,45)], [
             'x25519_keygen', 'x25519_shared_secret', 'client_hello_build_send',

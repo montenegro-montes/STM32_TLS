@@ -56,7 +56,8 @@ def parse_metrics(payload):
                          closed=bool(flags & 1), bytes=size if OPERATIONS[kind] in (
                              'uart_frame_send', 'application_send', 'application_receive',
                              'uart_rx_wire_total', 'uart_tx_wire_total',
-                             'uart_pending_copy') else None,
+                             'uart_pending_copy', 'record_decrypt',
+                             'transcript_hash_update') else None,
                          start=dict(target_tick_ms=tick, target_cycle32=cycle),
                          end=dict(target_tick_ms=end_tick, target_cycle32=end_cycle)))
     return dict(version=1, boot_id=payload[:8].hex(), session_id=payload[8:16].hex(),

@@ -1,8 +1,10 @@
 """Prepared isolated checkpoint/cleanup checks; no Docker, board or real artifacts."""
 import json
+import io
 from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import campaign_matrix as matrix
@@ -88,6 +90,36 @@ class MatrixRecoveryTests(unittest.TestCase):
             path.write_text(json.dumps(report));self.assertFalse(matrix.completed(slot,context))
             report['firmware_sha256']='changed';path.write_text(json.dumps(report))
             self.assertFalse(matrix.completed(slot,context))
+
+    def test_board_only_completion_requires_explicit_no_meter_mode_and_all_attempts(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(matrix,'ROOT',Path(temporary)):
+            slot=self.slot();_,directory,_=matrix.slot_paths(slot);directory.mkdir(parents=True)
+            context=dict(firmware_sha256='elfhash',warmups=1,handshakes=2,
+                         forwarded_options=['--baud','115200','--no-meter'])
+            report=dict(status='complete',power=dict(mode='manual',status='not_requested',capture=None,error=None),
+                        firmware_sha256='elfhash',signature_profile=slot['signature'],
+                        campaign=dict(campaign_id=slot['campaign_id'],choice=11,warmups=1,handshakes=2),
+                        results=[dict(index=i,scenario_passed=True,handshake_success=True) for i in range(3)])
+            path=directory/'campaign.json';path.write_text(json.dumps(report))
+            self.assertTrue(matrix.completed(slot,context))
+            self.assertFalse(matrix.completed(slot,dict(context,forwarded_options=['--baud','115200'])))
+            for invalid_power in (dict(mode='manual',status='partial'),
+                                  dict(mode='automatic',status='complete'),
+                                  dict(mode='manual',status='not_requested',capture={'complete':True})):
+                report['power']=invalid_power;path.write_text(json.dumps(report))
+                self.assertFalse(matrix.completed(slot,context))
+            report['power']=dict(mode='manual',status='not_requested')
+            report['results'].pop();path.write_text(json.dumps(report))
+            self.assertFalse(matrix.completed(slot,context))
+
+    def test_dry_run_forwards_no_meter_to_all_36_campaigns(self):
+        output=io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(matrix.run_matrix(['--dry-run','--no-meter','--baud','115200']),0)
+        commands=output.getvalue().splitlines()
+        self.assertEqual(len(commands),36)
+        self.assertTrue(all('--no-meter' in command and '--baud 115200' in command
+                            for command in commands))
 
 
 if __name__ == '__main__':

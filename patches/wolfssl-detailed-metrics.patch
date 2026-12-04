@@ -1,5 +1,5 @@
 diff --git a/src/internal.c b/src/internal.c
-index 9d08a30..da53f13 100644
+index 9d08a30..ed47da8 100644
 --- a/src/internal.c
 +++ b/src/internal.c
 @@ -20,6 +20,7 @@
@@ -96,16 +96,18 @@ index 9d08a30..da53f13 100644
  }
  #endif /* HAVE_ECC */
  
-@@ -12242,6 +12249,8 @@ static int EdDSA_Update(WOLFSSL* ssl, const byte* data, int sz)
+@@ -12242,6 +12249,10 @@ static int EdDSA_Update(WOLFSSL* ssl, const byte* data, int sz)
  
  int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
  {
 +    LAB_SCOPE(lab_scope, LAB_M_TRANSCRIPT_HASH, 0, 65535u);
 +
++    if (sz > 0) LAB_BYTES(lab_scope, (uint32_t)sz);
++
      int ret = 0;
  #ifdef WOLFSSL_DEBUG_TLS
      byte digest[WC_MAX_DIGEST_SIZE];
-@@ -12256,13 +12265,13 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+@@ -12256,13 +12267,13 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
      (void)sz;
  
      if (ssl->hsHashes == NULL) {
@@ -121,7 +123,7 @@ index 9d08a30..da53f13 100644
      }
  #endif /* WOLFSSL_RENESAS_TSIP_TLS */
  
-@@ -12278,7 +12287,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+@@ -12278,7 +12289,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
      #ifndef NO_SHA256
          ret = wc_Sha256Update(&ssl->hsHashes->hashSha256, data, (word32)sz);
          if (ret != 0)
@@ -130,7 +132,7 @@ index 9d08a30..da53f13 100644
      #ifdef WOLFSSL_DEBUG_TLS
          WOLFSSL_MSG("Sha256");
          wc_Sha256GetHash(&ssl->hsHashes->hashSha256, digest);
-@@ -12288,7 +12297,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+@@ -12288,7 +12299,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
      #ifdef WOLFSSL_SHA384
          ret = wc_Sha384Update(&ssl->hsHashes->hashSha384, data, (word32)sz);
          if (ret != 0)
@@ -139,7 +141,7 @@ index 9d08a30..da53f13 100644
      #ifdef WOLFSSL_DEBUG_TLS
          WOLFSSL_MSG("Sha384");
          wc_Sha384GetHash(&ssl->hsHashes->hashSha384, digest);
-@@ -12298,7 +12307,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+@@ -12298,7 +12309,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
      #ifdef WOLFSSL_HS_HASH_SHA512
          ret = wc_Sha512Update(&ssl->hsHashes->hashSha512, data, (word32)sz);
          if (ret != 0)
@@ -148,7 +150,7 @@ index 9d08a30..da53f13 100644
      #ifdef WOLFSSL_DEBUG_TLS
          WOLFSSL_MSG("Sha512");
          wc_Sha512GetHash(&ssl->hsHashes->hashSha512, digest);
-@@ -12308,7 +12317,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+@@ -12308,7 +12319,7 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
      #ifdef WOLFSSL_SM3
          ret = wc_Sm3Update(&ssl->hsHashes->hashSm3, data, sz);
          if (ret != 0)
@@ -157,7 +159,7 @@ index 9d08a30..da53f13 100644
      #ifdef WOLFSSL_DEBUG_TLS
          WOLFSSL_MSG("SM3");
          wc_Sm3GetHash(&ssl->hsHashes->hashSm3, digest);
-@@ -12321,11 +12330,11 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
+@@ -12321,11 +12332,11 @@ int HashRaw(WOLFSSL* ssl, const byte* data, int sz)
                  (defined(HAVE_ED448) && !defined(NO_ED448_CLIENT_AUTH)))
          ret = EdDSA_Update(ssl, data, sz);
          if (ret != 0)
@@ -171,7 +173,7 @@ index 9d08a30..da53f13 100644
  }
  
  /* add output to md5 and sha handshake hashes, exclude record header */
-@@ -15352,11 +15361,13 @@ int CheckForAltNames(DecodedCert* dCert, const char* domain, word32 domainLen,
+@@ -15352,11 +15363,13 @@ int CheckForAltNames(DecodedCert* dCert, const char* domain, word32 domainLen,
  int CheckHostName(DecodedCert* dCert, const char *domainName,
                    size_t domainNameLen, unsigned int flags, byte isIP)
  {
@@ -186,7 +188,7 @@ index 9d08a30..da53f13 100644
      }
  
      if (CheckForAltNames(dCert, domainName, (word32)domainNameLen,
-@@ -15384,7 +15395,7 @@ int CheckHostName(DecodedCert* dCert, const char *domainName,
+@@ -15384,7 +15397,7 @@ int CheckHostName(DecodedCert* dCert, const char *domainName,
      }
  #endif /* !WOLFSSL_HOSTNAME_VERIFY_ALT_NAME_ONLY */
  
@@ -195,7 +197,7 @@ index 9d08a30..da53f13 100644
  }
  
  int CheckIPAddr(DecodedCert* dCert, const char* ipasc, size_t ipascLen)
-@@ -17341,6 +17352,8 @@ static int CheckTrustedPeerDates(const DecodedCert* cert)
+@@ -17341,6 +17354,8 @@ static int CheckTrustedPeerDates(const DecodedCert* cert)
  static int ProcessPeerCertParse(WOLFSSL* ssl, ProcPeerCertArgs* args,
      int certType, int verify, byte** pSubjectHash, int* pAlreadySigner)
  {
@@ -204,7 +206,7 @@ index 9d08a30..da53f13 100644
      int ret = 0;
      buffer* cert;
      byte* subjectHash = NULL;
-@@ -17358,7 +17371,7 @@ static int ProcessPeerCertParse(WOLFSSL* ssl, ProcPeerCertArgs* args,
+@@ -17358,7 +17373,7 @@ static int ProcessPeerCertParse(WOLFSSL* ssl, ProcPeerCertArgs* args,
          || args->dCert == NULL
      #endif
      ) {
@@ -213,7 +215,7 @@ index 9d08a30..da53f13 100644
      }
  
  PRAGMA_GCC_DIAG_PUSH
-@@ -17370,7 +17383,7 @@ PRAGMA_GCC("GCC diagnostic ignored \"-Wstrict-overflow\"")
+@@ -17370,7 +17385,7 @@ PRAGMA_GCC("GCC diagnostic ignored \"-Wstrict-overflow\"")
  
      /* check to make sure certificate index is valid */
      if (args->certIdx > args->count)
@@ -222,7 +224,7 @@ index 9d08a30..da53f13 100644
  PRAGMA_GCC_DIAG_POP
  
      /* check if returning from non-blocking OCSP */
-@@ -17378,14 +17391,14 @@ PRAGMA_GCC_DIAG_POP
+@@ -17378,14 +17393,14 @@ PRAGMA_GCC_DIAG_POP
  #ifdef WOLFSSL_NONBLOCK_OCSP
      if (args->lastErr == WC_NO_ERR_TRACE(OCSP_WANT_READ)) {
          args->lastErr = 0; /* clear error */
@@ -239,7 +241,7 @@ index 9d08a30..da53f13 100644
      }
  #endif
  
-@@ -17444,7 +17457,7 @@ PRAGMA_GCC_DIAG_POP
+@@ -17444,7 +17459,7 @@ PRAGMA_GCC_DIAG_POP
                                   sizeof(DecodedCert), ssl->heap,
                                   DYNAMIC_TYPE_DCERT);
              if (args->dCert == NULL) {
@@ -248,7 +250,7 @@ index 9d08a30..da53f13 100644
              }
          }
      #endif
-@@ -17461,7 +17474,7 @@ PRAGMA_GCC_DIAG_POP
+@@ -17461,7 +17476,7 @@ PRAGMA_GCC_DIAG_POP
          /* setup the PK callback context */
          ret = InitSigPkCb(ssl, &args->dCert->sigCtx);
          if (ret != 0)
@@ -257,7 +259,7 @@ index 9d08a30..da53f13 100644
      #endif
      }
  #if defined(HAVE_CERTIFICATE_STATUS_REQUEST_V2) && !defined(NO_TLS)
-@@ -17532,17 +17545,19 @@ PRAGMA_GCC_DIAG_POP
+@@ -17532,17 +17547,19 @@ PRAGMA_GCC_DIAG_POP
      }
  #endif /* WOLFSSL_PUBLIC_ASN && HAVE_PK_CALLBACKS */
  
@@ -279,7 +281,7 @@ index 9d08a30..da53f13 100644
      }
  
      switch (args->dCert->keyOID) {
-@@ -17672,7 +17687,7 @@ static int ProcessPeerCertCheckKey(WOLFSSL* ssl, ProcPeerCertArgs* args)
+@@ -17672,7 +17689,7 @@ static int ProcessPeerCertCheckKey(WOLFSSL* ssl, ProcPeerCertArgs* args)
              break;
      }
  
@@ -288,7 +290,7 @@ index 9d08a30..da53f13 100644
  }
  
  #if defined(HAVE_OCSP) && defined(WOLFSSL_TLS13) \
-@@ -17865,15 +17880,17 @@ static int DoCertReqCtx(WOLFSSL* ssl, ProcPeerCertArgs* args,
+@@ -17865,15 +17882,17 @@ static int DoCertReqCtx(WOLFSSL* ssl, ProcPeerCertArgs* args,
   * when it may not. */
  static int CheckChainCAExtKeyUsage(const WOLFSSL* ssl, const DecodedCert* cert)
  {
@@ -308,7 +310,7 @@ index 9d08a30..da53f13 100644
  
      if (ssl->options.side == WOLFSSL_CLIENT_END)
          purpose = EXTKEYUSE_SERVER_AUTH;
-@@ -17882,10 +17899,10 @@ static int CheckChainCAExtKeyUsage(const WOLFSSL* ssl, const DecodedCert* cert)
+@@ -17882,10 +17901,10 @@ static int CheckChainCAExtKeyUsage(const WOLFSSL* ssl, const DecodedCert* cert)
  
      if ((cert->extExtKeyUsage & (EXTKEYUSE_ANY | purpose)) == 0) {
          WOLFSSL_MSG("Chain CA ExtKeyUse doesn't allow TLS peer authentication");
@@ -396,7 +398,7 @@ index 3c7682c..8f63af8 100644
              if (ret == WC_NO_ERR_TRACE(WC_PENDING_E)) {
                  return wolfSSL_AsyncPush(ssl, &key->asyncDev);
 diff --git a/src/tls13.c b/src/tls13.c
-index 495b9af..dc1dbf8 100644
+index 495b9af..8866089 100644
 --- a/src/tls13.c
 +++ b/src/tls13.c
 @@ -20,6 +20,7 @@
@@ -648,7 +650,7 @@ index 495b9af..dc1dbf8 100644
      int    ret    = 0;
      word16 dataSz;
      word16 macSz  = ssl->specs.aead_mac_size;
-@@ -3340,7 +3353,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+@@ -3340,9 +3353,10 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
  
      WOLFSSL_ENTER("DecryptTls13");
      if (sz < ssl->specs.aead_mac_size) {
@@ -656,8 +658,11 @@ index 495b9af..dc1dbf8 100644
 +        return LAB_RETURN(lab_scope, (BAD_FUNC_ARG));
      }
      dataSz = sz - ssl->specs.aead_mac_size;
++    LAB_BYTES(lab_scope, dataSz);
  
-@@ -3354,7 +3367,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+ #if defined(WOLFSSL_RENESAS_TSIP_TLS)
+     ret = tsip_Tls13AesDecrypt(ssl, output, input, sz);
+@@ -3354,7 +3368,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
              WOLFSSL_ERROR_VERBOSE(ret);
          }
          #endif
@@ -666,7 +671,7 @@ index 495b9af..dc1dbf8 100644
      }
  #endif
  
-@@ -3363,7 +3376,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+@@ -3363,7 +3377,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
      if (ret != WC_NO_ERR_TRACE(WC_NO_PENDING_E)) {
          /* check for still pending */
          if (ret == WC_NO_ERR_TRACE(WC_PENDING_E))
@@ -675,7 +680,7 @@ index 495b9af..dc1dbf8 100644
  
          ssl->error = 0; /* clear async */
  
-@@ -3408,7 +3421,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+@@ -3408,7 +3422,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
              #endif
              }
              if (ssl->decrypt.nonce == NULL)
@@ -684,7 +689,7 @@ index 495b9af..dc1dbf8 100644
  
              BuildTls13Nonce(ssl, ssl->decrypt.nonce, ssl->keys.aead_dec_imp_IV,
                              ssl->specs.iv_size, PEER_ORDER);
-@@ -3531,7 +3544,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+@@ -3531,7 +3545,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
              #endif
                  default:
                      WOLFSSL_MSG("wolfSSL Decrypt programming error");
@@ -693,7 +698,7 @@ index 495b9af..dc1dbf8 100644
              }
  
          #ifdef WOLFSSL_ASYNC_CRYPT
-@@ -3547,7 +3560,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+@@ -3547,7 +3561,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
                   * CIPHER_STATE_DO so the retry re-enters the AEAD;
                   * advancing would hand back the undecrypted record. */
              #endif
@@ -702,7 +707,7 @@ index 495b9af..dc1dbf8 100644
              }
          #endif
  
-@@ -3588,7 +3601,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
+@@ -3588,7 +3602,7 @@ int DecryptTls13(WOLFSSL* ssl, byte* output, const byte* input, word16 sz,
          WOLFSSL_ERROR_VERBOSE(ret);
      }
  
@@ -711,7 +716,7 @@ index 495b9af..dc1dbf8 100644
  }
  
  /* Build SSL Message, encrypted.
-@@ -12758,6 +12771,8 @@ static int decodeFalconKey(WOLFSSL* ssl, int level)
+@@ -12758,6 +12772,8 @@ static int decodeFalconKey(WOLFSSL* ssl, int level)
  static int DoTls13CertificateVerify(WOLFSSL* ssl, byte* input,
                                      word32* inOutIdx, word32 totalSz)
  {
@@ -720,7 +725,7 @@ index 495b9af..dc1dbf8 100644
      int         ret = 0;
      byte*       sig = NULL;
  #ifndef NO_RSA
-@@ -13640,7 +13655,7 @@ exit_dcv:
+@@ -13640,7 +13656,7 @@ exit_dcv:
          /* Mark message as not received so it can process again */
          ssl->msgsReceived.got_certificate_verify = 0;
  
@@ -729,7 +734,7 @@ index 495b9af..dc1dbf8 100644
      }
      else
  #endif /* WOLFSSL_ASYNC_CRYPT */
-@@ -13667,7 +13682,7 @@ exit_dcv:
+@@ -13667,7 +13683,7 @@ exit_dcv:
      }
  #endif
  
@@ -738,7 +743,7 @@ index 495b9af..dc1dbf8 100644
  }
  #endif /* !NO_RSA || HAVE_ECC || HAVE_ED25519 || HAVE_ED448 ||
          * HAVE_FALCON || WOLFSSL_HAVE_MLDSA || WOLFSSL_HAVE_SLHDSA */
-@@ -13696,6 +13711,8 @@ exit_dcv:
+@@ -13696,6 +13712,8 @@ exit_dcv:
  int DoTls13Finished(WOLFSSL* ssl, const byte* input, word32* inOutIdx,
                             word32 size, word32 totalSz, int sniff)
  {
@@ -747,7 +752,7 @@ index 495b9af..dc1dbf8 100644
      int    ret;
      word32 finishedSz = 0;
      byte*  secret;
-@@ -13893,7 +13910,7 @@ cleanup:
+@@ -13893,7 +13911,7 @@ cleanup:
      WOLFSSL_LEAVE("DoTls13Finished", ret);
      WOLFSSL_END(WC_FUNC_FINISHED_DO);
  
@@ -756,7 +761,7 @@ index 495b9af..dc1dbf8 100644
  }
  
  #if !defined(NO_WOLFSSL_CLIENT) || !defined(NO_WOLFSSL_SERVER)
-@@ -13904,6 +13921,8 @@ cleanup:
+@@ -13904,6 +13922,8 @@ cleanup:
   */
  static int SendTls13Finished(WOLFSSL* ssl)
  {
@@ -765,7 +770,7 @@ index 495b9af..dc1dbf8 100644
      byte  finishedSz = ssl->specs.hash_size;
      byte* input;
      byte* output;
-@@ -13944,7 +13963,7 @@ static int SendTls13Finished(WOLFSSL* ssl)
+@@ -13944,7 +13964,7 @@ static int SendTls13Finished(WOLFSSL* ssl)
  #endif /* WOLFSSL_DTLS13 */
      /* Check buffers are big enough and grow if needed. */
      if ((ret = CheckAvailableSize(ssl, outputSz)) != 0)
@@ -774,7 +779,7 @@ index 495b9af..dc1dbf8 100644
  
      /* get output buffer */
      output = GetOutputBuffer(ssl);
-@@ -13969,7 +13988,7 @@ static int SendTls13Finished(WOLFSSL* ssl)
+@@ -13969,7 +13989,7 @@ static int SendTls13Finished(WOLFSSL* ssl)
      if (ssl->options.side == WOLFSSL_CLIENT_END) {
          ret = tsip_Tls13SendFinished(ssl, output, outputSz, input, 1);
          if (ret != WC_NO_ERR_TRACE(CRYPTOCB_UNAVAILABLE)) {
@@ -783,7 +788,7 @@ index 495b9af..dc1dbf8 100644
          }
          ret = 0;
      }
-@@ -13981,7 +14000,7 @@ static int SendTls13Finished(WOLFSSL* ssl)
+@@ -13981,7 +14001,7 @@ static int SendTls13Finished(WOLFSSL* ssl)
                                     ssl->keys.client_write_MAC_secret,
                                     WOLFSSL_CLIENT_END);
          if (ret != 0)
@@ -792,7 +797,7 @@ index 495b9af..dc1dbf8 100644
  
          secret = ssl->keys.client_write_MAC_secret;
      }
-@@ -13995,19 +14014,19 @@ static int SendTls13Finished(WOLFSSL* ssl)
+@@ -13995,19 +14015,19 @@ static int SendTls13Finished(WOLFSSL* ssl)
                                     ssl->keys.client_write_MAC_secret,
                                     WOLFSSL_CLIENT_END);
          if (ret != 0)
@@ -815,7 +820,7 @@ index 495b9af..dc1dbf8 100644
      #ifdef WOLFSSL_HAVE_TLS_UNIQUE
          if (ssl->options.side == WOLFSSL_CLIENT_END) {
              XMEMCPY(ssl->clientFinished, &input[headerSz], finishedSz);
-@@ -14029,7 +14048,7 @@ tls13_send_finished_encrypt:
+@@ -14029,7 +14049,7 @@ tls13_send_finished_encrypt:
              (word16)(Dtls13GetRlHeaderLength(ssl, 1) + headerSz + finishedSz), finished,
              1);
          if (dtlsRet != 0 && dtlsRet != WC_NO_ERR_TRACE(WANT_WRITE))
@@ -824,7 +829,7 @@ index 495b9af..dc1dbf8 100644
  
      } else
  #endif /* WOLFSSL_DTLS13 */
-@@ -14043,10 +14062,10 @@ tls13_send_finished_encrypt:
+@@ -14043,10 +14063,10 @@ tls13_send_finished_encrypt:
              /* Propagate a pending record encryption rather than reporting it
               * as a build failure: the retry resumes the record. */
              if (sendSz == WC_NO_ERR_TRACE(WC_PENDING_E))
@@ -837,7 +842,7 @@ index 495b9af..dc1dbf8 100644
          }
  
          #if defined(WOLFSSL_CALLBACKS) || defined(OPENSSL_EXTRA)
-@@ -14055,7 +14074,7 @@ tls13_send_finished_encrypt:
+@@ -14055,7 +14075,7 @@ tls13_send_finished_encrypt:
                  ret = AddPacketInfo(ssl, "Finished", handshake, output, sendSz,
                                WRITE_PROTO, 0, ssl->heap);
                  if (ret != 0)
@@ -846,7 +851,7 @@ index 495b9af..dc1dbf8 100644
              }
          #endif
  
-@@ -14077,7 +14096,7 @@ tls13_send_finished_derives:
+@@ -14077,7 +14097,7 @@ tls13_send_finished_derives:
              if (ret != 0) {
                  if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                      ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -855,7 +860,7 @@ index 495b9af..dc1dbf8 100644
              }
              ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_MASTER_SECRET;
          }
-@@ -14097,7 +14116,7 @@ tls13_send_finished_derives:
+@@ -14097,7 +14117,7 @@ tls13_send_finished_derives:
              if (ret != 0) {
                  if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                      ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -864,7 +869,7 @@ index 495b9af..dc1dbf8 100644
              }
              ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_ENC_TRAFFIC_KEYS;
          }
-@@ -14107,7 +14126,7 @@ tls13_send_finished_derives:
+@@ -14107,7 +14127,7 @@ tls13_send_finished_derives:
              if (ret != 0) {
                  if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                      ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -873,7 +878,7 @@ index 495b9af..dc1dbf8 100644
              }
              ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_TRAFFIC_KEYS;
          }
-@@ -14118,7 +14137,7 @@ tls13_send_finished_derives:
+@@ -14118,7 +14138,7 @@ tls13_send_finished_derives:
              if (ret != 0) {
                  if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                      ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -882,7 +887,7 @@ index 495b9af..dc1dbf8 100644
              }
              ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_TRAFFIC_KEYS;
          }
-@@ -14128,7 +14147,7 @@ tls13_send_finished_derives:
+@@ -14128,7 +14148,7 @@ tls13_send_finished_derives:
              if (ret != 0) {
                  if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                      ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -891,7 +896,7 @@ index 495b9af..dc1dbf8 100644
              }
              ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_ENC_KEYS_SET;
          }
-@@ -14146,7 +14165,7 @@ tls13_send_finished_derives:
+@@ -14146,7 +14166,7 @@ tls13_send_finished_derives:
                  if (ret != 0) {
                      if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                          ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -900,7 +905,7 @@ index 495b9af..dc1dbf8 100644
                  }
                  ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_DTLS_TRAFFIC_EPOCH;
              }
-@@ -14164,7 +14183,7 @@ tls13_send_finished_derives:
+@@ -14164,7 +14184,7 @@ tls13_send_finished_derives:
                  if (ret != 0) {
                      if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                          ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -909,7 +914,7 @@ index 495b9af..dc1dbf8 100644
                  }
                  ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_EARLY_ENC_KEYS;
              }
-@@ -14176,7 +14195,7 @@ tls13_send_finished_derives:
+@@ -14176,7 +14196,7 @@ tls13_send_finished_derives:
              if (ret != 0) {
                  if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                      ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -918,7 +923,7 @@ index 495b9af..dc1dbf8 100644
              }
              ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_EARLY_KEYS_SET;
          }
-@@ -14187,7 +14206,7 @@ tls13_send_finished_derives:
+@@ -14187,7 +14207,7 @@ tls13_send_finished_derives:
              if (ret != 0) {
                  if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                      ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -927,7 +932,7 @@ index 495b9af..dc1dbf8 100644
              }
              ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_RESUMPTION_SECRET;
          }
-@@ -14208,7 +14227,7 @@ tls13_send_finished_derives:
+@@ -14208,7 +14228,7 @@ tls13_send_finished_derives:
                  if (ret != 0) {
                      if (ret != WC_NO_ERR_TRACE(WC_PENDING_E))
                          ssl->kdfDeriveStep = TLS13_SEND_KDF_NONE;
@@ -936,7 +941,7 @@ index 495b9af..dc1dbf8 100644
                  }
                  ssl->kdfDeriveStep = TLS13_SEND_KDF_FIN_DTLS_EPOCH_SET;
              }
-@@ -14236,17 +14255,17 @@ tls13_send_finished_derives:
+@@ -14236,17 +14256,17 @@ tls13_send_finished_derives:
          WOLFSSL_LEAVE("SendTls13Finished", ret);
          WOLFSSL_END(WC_FUNC_FINISHED_SEND);
  
@@ -957,7 +962,7 @@ index 495b9af..dc1dbf8 100644
  }
  #endif /* !NO_WOLFSSL_CLIENT || !NO_WOLFSSL_SERVER */
  
-@@ -16154,7 +16173,11 @@ int DoTls13HandShakeMsgType(WOLFSSL* ssl, byte* input, word32* inOutIdx,
+@@ -16154,7 +16174,11 @@ int DoTls13HandShakeMsgType(WOLFSSL* ssl, byte* input, word32* inOutIdx,
      /* Messages only received by client. */
      case server_hello:
          WOLFSSL_MSG("processing server hello");
@@ -970,7 +975,7 @@ index 495b9af..dc1dbf8 100644
      #if !defined(WOLFSSL_NO_CLIENT_AUTH) && \
                 ((defined(HAVE_ED25519) && !defined(NO_ED25519_CLIENT_AUTH)) || \
                  (defined(HAVE_ED448) && !defined(NO_ED448_CLIENT_AUTH)))
-@@ -16172,7 +16195,11 @@ int DoTls13HandShakeMsgType(WOLFSSL* ssl, byte* input, word32* inOutIdx,
+@@ -16172,7 +16196,11 @@ int DoTls13HandShakeMsgType(WOLFSSL* ssl, byte* input, word32* inOutIdx,
  
      case encrypted_extensions:
          WOLFSSL_MSG("processing encrypted extensions");
@@ -983,7 +988,7 @@ index 495b9af..dc1dbf8 100644
          break;
  
      #ifndef NO_CERTS
-@@ -16783,7 +16810,12 @@ int wolfSSL_connect_TLSv13(WOLFSSL* ssl)
+@@ -16783,7 +16811,12 @@ int wolfSSL_connect_TLSv13(WOLFSSL* ssl)
  
          case CONNECT_BEGIN:
              /* Always send client hello first. */
@@ -997,7 +1002,7 @@ index 495b9af..dc1dbf8 100644
                  WOLFSSL_ERROR(ssl->error);
                  return WOLFSSL_FATAL_ERROR;
              }
-@@ -16820,7 +16852,12 @@ int wolfSSL_connect_TLSv13(WOLFSSL* ssl)
+@@ -16820,7 +16853,12 @@ int wolfSSL_connect_TLSv13(WOLFSSL* ssl)
              /* Get the response/s from the server. */
              while (ssl->options.serverState <
                      SERVER_HELLOVERIFYREQUEST_COMPLETE) {
@@ -1011,7 +1016,7 @@ index 495b9af..dc1dbf8 100644
                          WOLFSSL_ERROR(ssl->error);
                          return WOLFSSL_FATAL_ERROR;
                  }
-@@ -16872,7 +16909,12 @@ int wolfSSL_connect_TLSv13(WOLFSSL* ssl)
+@@ -16872,7 +16910,12 @@ int wolfSSL_connect_TLSv13(WOLFSSL* ssl)
                  }
          #endif
                  /* Try again with different security parameters. */
@@ -1025,7 +1030,7 @@ index 495b9af..dc1dbf8 100644
                      WOLFSSL_ERROR(ssl->error);
                      return WOLFSSL_FATAL_ERROR;
                  }
-@@ -16893,7 +16935,12 @@ int wolfSSL_connect_TLSv13(WOLFSSL* ssl)
+@@ -16893,7 +16936,12 @@ int wolfSSL_connect_TLSv13(WOLFSSL* ssl)
          #endif
                  }
  #endif /* WOLFSSL_DTLS13 */

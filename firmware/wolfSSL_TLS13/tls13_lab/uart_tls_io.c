@@ -4,9 +4,25 @@
 #include "uart_tls_io.h"
 #include "lab_metrics.h"
 #include "lab_runtime.h"
+#include "tau_bench.h"
 #include <wolfssl/error-ssl.h>
 #include <string.h>
 static UartTlsIo* volatile active_io;
+#ifdef LAB_TAU_ISR_METRICS
+volatile uint64_t tau_isr_cycles;
+volatile uint32_t tau_isr_calls;
+#ifdef LAB_TAU_IRQ_GPIO
+volatile uint8_t tau_irq_gpio_active;
+#define TAU_ISR_COUNT() (tau_irq_gpio_active)
+#else
+#define TAU_ISR_COUNT() (1)
+#endif
+#define TAU_ISR_ENTER() uint32_t tau_isr_start = DWT->CYCCNT
+#define TAU_ISR_EXIT() do { if (TAU_ISR_COUNT()) { tau_isr_cycles += (uint32_t)(DWT->CYCCNT - tau_isr_start); ++tau_isr_calls; } } while (0)
+#else
+#define TAU_ISR_ENTER() ((void)0)
+#define TAU_ISR_EXIT() ((void)0)
+#endif
 #define RX_MASK (UART_TLS_RX_CAPACITY - 1u)
 #if (UART_TLS_RX_CAPACITY & (UART_TLS_RX_CAPACITY - 1u)) != 0
 #error "UART_TLS_RX_CAPACITY must be a power of two"
@@ -31,6 +47,13 @@ HAL_StatusTypeDef uart_tls_io_start(UartTlsIo* io, UART_HandleTypeDef* uart)
     HAL_StatusTypeDef status;
     if (!io || !uart || active_io) return HAL_ERROR;
     memset(io, 0, sizeof(*io));
+#ifdef LAB_TAU_ISR_METRICS
+    tau_isr_cycles = 0;
+    tau_isr_calls = 0;
+#ifdef LAB_TAU_IRQ_GPIO
+    tau_irq_gpio_active = 0;
+#endif
+#endif
     io->uart = uart; io->rx_wait_ms = 100; active_io = io;
     status = HAL_UART_Receive_IT(uart, &io->irq_byte, 1);
     if (status != HAL_OK) { uart_fault(io,1u); active_io = NULL; }
@@ -50,13 +73,15 @@ void uart_tls_io_rx_complete(UART_HandleTypeDef* uart)
     UartTlsIo* io = active_io;
     uint32_t head, next;
     if (!io || uart != io->uart || io->rx_fault) return;
+    TAU_ISR_ENTER();
     head = io->head; next = (head + 1u) & RX_MASK;
-    if (next == io->tail) { ++io->overflow_count; uart_fault(io,3u); return; }
+    if (next == io->tail) { ++io->overflow_count; uart_fault(io,3u); TAU_ISR_EXIT(); return; }
     io->rx[head] = io->irq_byte;
     __DMB(); io->head = next; ++io->rx_bytes;
     uint32_t occupied=(next-io->tail)&RX_MASK;
     if(occupied>io->rx_high_water)io->rx_high_water=occupied;
     if (HAL_UART_Receive_IT(uart, &io->irq_byte, 1) != HAL_OK) uart_fault(io,4u);
+    TAU_ISR_EXIT();
 }
 HAL_StatusTypeDef uart_tls_io_recover(UartTlsIo* io)
 {

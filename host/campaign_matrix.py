@@ -288,6 +288,19 @@ def complete_current(report):
             type(capture.get('samples')) is int and capture['samples'] >= 2 and not capture.get('error'))
 
 
+def complete_without_meter(report):
+    """A board-only campaign must explicitly report that current was not requested."""
+    power = report.get('power') or {}
+    return (power.get('mode') == 'manual' and power.get('status') == 'not_requested' and
+            not power.get('capture') and not power.get('error'))
+
+
+def complete_for_context(report, context):
+    if '--no-meter' in context.get('forwarded_options', ()):
+        return complete_without_meter(report)
+    return complete_current(report)
+
+
 def completed(slot, context, *, require_current=True):
     _, directory, _ = slot_paths(slot)
     path = directory/'campaign.json'
@@ -296,7 +309,7 @@ def completed(slot, context, *, require_current=True):
     report = read_json(path)
     rows = report.get('results', [])
     campaign = report.get('campaign', {})
-    if ((require_current and not complete_current(report)) or report.get('status') != 'complete' or campaign.get('campaign_id') != slot['campaign_id'] or
+    if ((require_current and not complete_for_context(report, context)) or report.get('status') != 'complete' or campaign.get('campaign_id') != slot['campaign_id'] or
             report.get('firmware_sha256') != context['firmware_sha256'] or
             report.get('signature_profile') != slot['signature'] or
             campaign.get('choice') != slot['scenario'] or
@@ -463,7 +476,11 @@ def run_matrix(argv=None):
     parser.add_argument('--signature-fixtures', type=Path)
     parser.add_argument('--warmups', type=int, default=5)
     parser.add_argument('--handshakes', type=int, default=30)
+    parser.add_argument('--no-meter', '--functional-only', dest='no_meter', action='store_true',
+                        help='measure TLS without V3PWR current capture')
     args, forwarded = parser.parse_known_args(argv)
+    if args.no_meter:
+        forwarded.append('--no-meter')
     if args.mldsa_special_only and args.full_and_special:
         parser.error('Choose --mldsa-special-only or --full-and-special')
     _shutdown_forwarded=forwarded
@@ -589,7 +606,9 @@ def run_matrix(argv=None):
                     path=directory/'campaign.json'
                     if not path.is_file() or digest(path) != slot['report_sha256']:
                         raise ValueError('Completed campaign evidence changed/missing; nothing deleted')
-                    if not complete_current(read_json(path)):
+                    if not complete_for_context(read_json(path), context):
+                        if args.no_meter:
+                            raise ValueError('Completed board-only campaign has invalid power mode; nothing deleted')
                         state.setdefault('excluded_incomplete_power', []).append(dict(slot,
                             excluded_utc=timestamp(), reason='Complete loss-free current capture required; original output preserved'))
                         print('Requeueing incomplete current capture; cleanup confirmation required: '+slot['campaign_id'],flush=True)
@@ -640,7 +659,7 @@ def run_matrix(argv=None):
             print(f"=== Campaign {index+1}/{len(plan)}: {slot['signature']}; scenario {slot['scenario']} ===",flush=True)
             command=[str(ROOT/'bin/stm32-measure'),'--signature',slot['signature'],
                      '--scenario-choice',str(slot['scenario']),'--campaign-id',slot['campaign_id'],*common]
-            if thermal_ready:
+            if thermal_ready and not args.no_meter:
                 command += ['--meter-settle-seconds','0']
                 if thermal_reference is not None:
                     command += ['--meter-reference-c',str(thermal_reference)]
@@ -651,18 +670,19 @@ def run_matrix(argv=None):
                 slot['status']='unsafe-stop';state['status']='interrupted';save(state_path,state)
                 raise
             if code == 0 and completed(slot,context):
-                thermal_ready=True
                 _,directory,_=slot_paths(slot)
-                report=read_json(directory/'campaign.json')
-                capture=(report.get('power') or {}).get('capture') or {}
-                conditioning=capture.get('meter_conditioning') or {}
-                thermal_reference=conditioning.get('reference_temperature_c',thermal_reference)
-                state.setdefault('temperature_history',[]).append(dict(campaign_id=slot['campaign_id'],
-                    signature=slot['signature'],scenario=slot['scenario'],reference_temperature_c=thermal_reference,
-                    before=conditioning.get('temperature_after_calibration'),
-                    after=capture.get('temperature_after_acquisition'),
-                    rise_c=capture.get('temperature_rise_during_acquisition_c'),
-                    cooldown_elapsed_s=conditioning.get('cooldown_elapsed_s')))
+                if not args.no_meter:
+                    thermal_ready=True
+                    report=read_json(directory/'campaign.json')
+                    capture=(report.get('power') or {}).get('capture') or {}
+                    conditioning=capture.get('meter_conditioning') or {}
+                    thermal_reference=conditioning.get('reference_temperature_c',thermal_reference)
+                    state.setdefault('temperature_history',[]).append(dict(campaign_id=slot['campaign_id'],
+                        signature=slot['signature'],scenario=slot['scenario'],reference_temperature_c=thermal_reference,
+                        before=conditioning.get('temperature_after_calibration'),
+                        after=capture.get('temperature_after_acquisition'),
+                        rise_c=capture.get('temperature_rise_during_acquisition_c'),
+                        cooldown_elapsed_s=conditioning.get('cooldown_elapsed_s')))
                 slot.update(status='complete',report_sha256=digest(directory/'campaign.json'))
                 save(state_path,state)
                 continue

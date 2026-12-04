@@ -37,6 +37,8 @@
 #include "mtc_network_client.h"
 #include "lab_trace.h"
 #include "lab_runtime.h"
+#include "tau_bench.h"
+#include "tau_irq_probe.h"
 /* USER CODE END Includes */
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
@@ -87,6 +89,26 @@ static void Lab_ClockReference_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 /* DWT benchmark helpers moved to test_sha256.c. */
+#if defined(LAB_TAU_IRQ_GPIO) || defined(LAB_TAU_PROCESS_GPIO)
+/* PC8 = IRQ handler; PC9 = AEAD decrypt or HashRaw scope. */
+static void Tau_IrqGpio_Init(void)
+{
+  GPIO_InitTypeDef config = {0};
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+#ifdef LAB_TAU_IRQ_GPIO
+  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_8, GPIO_PIN_RESET);
+  config.Pin = GPIO_PIN_8;
+#endif
+#ifdef LAB_TAU_PROCESS_GPIO
+  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_9, GPIO_PIN_RESET);
+  config.Pin |= GPIO_PIN_9;
+#endif
+  config.Mode = GPIO_MODE_OUTPUT_PP;
+  config.Pull = GPIO_NOPULL;
+  config.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+  HAL_GPIO_Init(GPIOC, &config);
+}
+#endif
 static void finish_network_trace(uint8_t mode, uint8_t group, uint8_t scenario,
                                  uint8_t passed, int32_t result)
 {
@@ -136,10 +158,22 @@ int main(void)
   /* USER CODE END SysInit */
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+#if defined(LAB_TAU_IRQ_GPIO) || defined(LAB_TAU_PROCESS_GPIO)
+  Tau_IrqGpio_Init();
+#endif
   MX_RNG_Init();
   MX_LPUART1_UART_Init();
+#ifdef LAB_TAU_IRQ_PROBE
+  /* One startup calibration; no synthetic interrupt during a TLS attempt. */
+  tau_irq_overhead_measure();
+#endif
   /* USER CODE BEGIN 2 */
-#if LAB_RUN_TLS13 == 16
+#if LAB_RUN_TLS13 == 21
+  /* Separate CPU-only benchmark. CSV is sent after all timed operations. */
+  volatile int tau_result = tau_bench_run(&hlpuart1);
+  (void)tau_result;
+  __NOP();
+#elif LAB_RUN_TLS13 == 16
   lab_trace_begin();
   HAL_NVIC_SetPriority(LPUART1_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(LPUART1_IRQn);

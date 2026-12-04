@@ -918,6 +918,13 @@ def execute_attempt(command, name, attempt_id, index, args, session, bridge, res
             field('UART HAL error mask', hex(diagnostic['hal_error']))
             field('UART RX peak / usable bytes', str(diagnostic['rx_high_water'])+' / '+str(diagnostic['rx_capacity']-1))
             field('UART framing / stale frames', str(diagnostic['framing_errors'])+' / '+str(diagnostic['stale_frames']))
+            if diagnostic.get('tau_isr_calls'):
+                field('UART RX callback cycles / calls', str(diagnostic['tau_isr_cycles'])+' / '+str(diagnostic['tau_isr_calls']))
+            if diagnostic.get('irq_calls'):
+                field('Full UART handler cycles / calls', str(diagnostic['irq_body_cycles'])+' / '+str(diagnostic['irq_calls']))
+                field('Synthetic IRQ overhead cycles', diagnostic['nvic_overhead_cycles'])
+            if diagnostic.get('flash_acr') is not None:
+                field('Flash ACR / SCB CCR', hex(diagnostic['flash_acr'])+' / '+hex(diagnostic['scb_ccr']))
     return record, cancelled
 
 

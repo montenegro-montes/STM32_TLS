@@ -22,6 +22,10 @@
 #include "stm32l4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "tau_irq_probe.h"
+#ifdef LAB_TAU_IRQ_GPIO
+#include "tau_bench.h"
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -202,7 +206,16 @@ void SysTick_Handler(void)
 /* USER CODE BEGIN 1 */
 void LPUART1_IRQHandler(void)
 {
+    TAU_IRQ_ENTER();
+#ifdef LAB_TAU_IRQ_GPIO
+    uint8_t tau_pulse = tau_irq_gpio_active;
+    if (tau_pulse) GPIOC->BSRR = GPIO_PIN_8; /* D43 high at C handler entry. */
+#endif
     HAL_UART_IRQHandler(&hlpuart1);
+#ifdef LAB_TAU_IRQ_GPIO
+    if (tau_pulse) GPIOC->BSRR = (uint32_t)GPIO_PIN_8 << 16; /* D43 low before exception return. */
+#endif
+    TAU_IRQ_EXIT();
 }
 
 

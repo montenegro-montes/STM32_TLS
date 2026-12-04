@@ -15,15 +15,35 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='new output directory; existing files are never replaced')
     parser.add_argument('--toolchain', type=Path, help='directory containing arm-none-eabi-gcc')
     parser.add_argument('--signature-fixtures',type=Path,help='isolated bundle containing the public signature_fixture_profiles.h')
-    parser.add_argument('--lab-mode',choices=('9','12','13','14','15','16'),default='14',
+    parser.add_argument('--lab-mode',choices=('9','12','13','14','15','16','21'),default='14',
                         help='9=Standalone network, 12=offline Landmark, 13=Landmark network, '
                              '14=TLS campaign, 15=isolated client crypto benchmark, '
-                             '16=Landmark absent before CH')
+                             '16=Landmark absent before CH, 21=isolated tau benchmark')
     parser.add_argument('--instrumentation',choices=('on','off'),default='on',
                         help='enable/disable detailed RAM spans; coarse trace stays enabled in both builds')
+    parser.add_argument('--tau-isr-metrics',action='store_true',
+                        help='measure UART receive callback cycles in mode 14 (read counters after handshake)')
+    parser.add_argument('--tau-irq-gpio',action='store_true',
+                        help='pulse PC8/D43 around LPUART1 C interrupt handler in mode 14')
+    parser.add_argument('--tau-irq-probe',action='store_true',
+                        help='measure synthetic LPTIM2 dispatch and full UART handler in mode 14')
+    parser.add_argument('--tau-process-gpio',action='store_true',
+                        help='pulse PC9 during TLS record decrypt or transcript HashRaw in mode 14')
+    parser.add_argument('--tau-handshake-gpio',action='store_true',
+                        help='gate PF13 from connect_begin to connect_end; no-meter timing build only')
     parser.add_argument('--uart-rx-capacity',type=int,choices=(16384,65536),default=65536,
                         help='UART RX ring bytes; 16 KiB is experimental and limited to MTC network modes')
     args = parser.parse_args()
+    if args.tau_irq_gpio and args.lab_mode != '14':
+        parser.error('--tau-irq-gpio is only supported in mode 14')
+    if (args.tau_irq_probe or args.tau_process_gpio) and (args.lab_mode != '14' or
+            not args.tau_irq_gpio or not args.tau_isr_metrics):
+        parser.error('IRQ probe and PC9 require mode 14, --tau-irq-gpio and --tau-isr-metrics')
+    if args.tau_process_gpio and args.instrumentation != 'on':
+        parser.error('PC9 process probe requires --instrumentation on')
+    if args.tau_handshake_gpio and (args.lab_mode != '14' or not args.tau_irq_gpio or
+            not args.tau_process_gpio):
+        parser.error('PF13 handshake marker requires mode 14, PC8 and PC9 probes')
     if args.uart_rx_capacity!=65536 and args.lab_mode not in ('9','13','16'):
         parser.error('16 KiB UART RX is only supported for MTC network modes 9, 13 and 16')
     source = ROOT/'firmware/wolfSSL_TLS13'
@@ -72,12 +92,17 @@ def main():
         path.write_text(path.read_text().replace('-DWOLFSSL_USER_SETTINGS',
             '-DWOLFSSL_USER_SETTINGS -DLAB_TLS_METRICS='+('1' if args.instrumentation=='on' else '0')+
             ' -DLAB_RUN_TLS13='+args.lab_mode+
+            (' -DLAB_TAU_ISR_METRICS=1' if args.tau_isr_metrics else '')+
+            (' -DLAB_TAU_IRQ_GPIO=1' if args.tau_irq_gpio else '')+
+            (' -DLAB_TAU_IRQ_PROBE=1' if args.tau_irq_probe else '')+
+            (' -DLAB_TAU_PROCESS_GPIO=1' if args.tau_process_gpio else '')+
+            (' -DLAB_TAU_HANDSHAKE_GPIO=1' if args.tau_handshake_gpio else '')+
             (' -DUART_TLS_RX_CAPACITY=16384u' if args.uart_rx_capacity==16384 else '')))
     # CubeIDE discovers new C files on refresh. Also include new wrappers in an
     # isolated build made from older generated makefiles, without editing them.
     object_list = build/'objects.list'
     listed = object_list.read_text()
-    for folder in ('wolfcrypt_port','mtc_core'):
+    for folder in ('Core/Src','wolfcrypt_port','mtc_core','tls13_lab'):
         extra = [p.stem for p in (source/folder).glob('*.c') if f'./{folder}/{p.stem}.o' not in listed]
         if extra:
             with (build/folder/'subdir.mk').open('a') as out:
@@ -107,6 +132,11 @@ def main():
                 flashed=False,hardware_validated=False)
     info['detailed_instrumentation']=args.instrumentation
     info['lab_mode']=int(args.lab_mode)
+    info['tau_isr_metrics']=args.tau_isr_metrics
+    info['tau_irq_gpio']='PC8 / D43 / CN8 pin 2' if args.tau_irq_gpio else None
+    info['tau_irq_probe']=args.tau_irq_probe
+    info['tau_process_gpio']='PC9 / TLS AEAD decrypt or HashRaw' if args.tau_process_gpio else None
+    info['tau_handshake_gpio']='PF13 / connect_begin to connect_end (no meter)' if args.tau_handshake_gpio else None
     info['uart_rx_capacity_bytes']=args.uart_rx_capacity
     if args.signature_fixtures:
         info['signature_public_header_sha256']=hashlib.sha256(public_bytes).hexdigest()
